@@ -124,3 +124,180 @@ pub fn write_sstable(path: impl AsRef<Path>, entries: &[(Vec<u8>, Option<Vec<u8>
         }
     }
 }
+
+// ---- L07: reader --------------------------------------------------------------------------------
+use std::cell::RefCell;
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
+
+pub type Entry = (Vec<u8>, Option<Vec<u8>>);
+const FOOTER_LEN: usize = 36;
+const ENTRY_HEAD: usize = 9;
+
+struct IndexEntry {
+    first_key: Vec<u8>,
+    offset: u64,
+    len: u32,
+}
+
+pub struct SsTable {
+    file: RefCell<File>,
+    index: Vec<IndexEntry>,
+    entries: u64,
+}
+
+fn u32_at(b: &[u8], at: usize) -> u32 {
+    u32::from_le_bytes(b[at..at + 4].try_into().unwrap())
+}
+
+fn u64_at(b: &[u8], at: usize) -> u64 {
+    u64::from_le_bytes(b[at..at + 8].try_into().unwrap())
+}
+
+impl SsTable {
+    /// Reads and verifies the footer and the index block.
+    pub fn open(path: impl AsRef<Path>) -> Result<SsTable> {
+        let mut file = File::open(path.as_ref())?;
+        let total = file.metadata()?.len();
+        if total < FOOTER_LEN as u64 {
+            return Err(Error::Corrupt { offset: 0 });
+        }
+        let footer_at = total - FOOTER_LEN as u64;
+        let mut footer = [0u8; FOOTER_LEN];
+        file.seek(SeekFrom::Start(footer_at))?;
+        file.read_exact(&mut footer)?;
+        if &footer[..8] != MAGIC {
+            return Err(Error::BadMagic);
+        }
+        let version = u32_at(&footer, 8);
+        if version != 0u32 {
+            return Err(Error::UnsupportedVersion(version));
+        }
+        if crc32(&footer[..32]) != u32_at(&footer, 32) {
+            return Err(Error::Corrupt { offset: footer_at });
+        }
+        let index_offset = u64_at(&footer, 12);
+        let index_len = u32_at(&footer, 20) as u64;
+        let entries = u64_at(&footer, 24);
+        if index_len < 8 || index_offset.checked_add(index_len) != Some(footer_at) {
+            return Err(Error::Corrupt { offset: footer_at });
+        }
+        let mut idx = vec![0u8; index_len as usize];
+        file.seek(SeekFrom::Start(index_offset))?;
+        file.read_exact(&mut idx)?;
+        let bad = Error::Corrupt { offset: index_offset };
+        let (body, crc) = idx.split_at(idx.len() - 4);
+        if crc32(body) != u32_at(crc, 0) {
+            return Err(bad);
+        }
+        let count = u32_at(body, 0) as usize;
+        let mut at = 4usize;
+        let mut index: Vec<IndexEntry> = Vec::new();
+        let mut expect_offset = 0u64;
+        for _ in 0..count {
+            if body.len() < at + 4 {
+                return Err(Error::Corrupt { offset: index_offset });
+            }
+            let klen = u32_at(body, at) as usize;
+            at += 4;
+            if body.len() < at + klen + 12 {
+                return Err(Error::Corrupt { offset: index_offset });
+            }
+            let first_key = body[at..at + klen].to_vec();
+            at += klen;
+            let offset = u64_at(body, at);
+            let len = u32_at(body, at + 8);
+            at += 12;
+            if offset != expect_offset || len < 4 {
+                return Err(Error::Corrupt { offset: index_offset });
+            }
+            if let Some(prev) = index.last() {
+                if prev.first_key >= first_key {
+                    return Err(Error::Corrupt { offset: index_offset });
+                }
+            }
+            expect_offset = offset + len as u64;
+            index.push(IndexEntry { first_key, offset, len });
+        }
+        if at != body.len() || expect_offset != index_offset || (count == 0 && entries != 0) {
+            return Err(Error::Corrupt { offset: index_offset });
+        }
+        Ok(SsTable { file: RefCell::new(file), index, entries })
+    }
+
+    /// Number of entries (tombstones included), from the footer.
+    pub fn len(&self) -> u64 {
+        self.entries
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries == 0
+    }
+
+    fn read_block(&self, i: usize) -> Result<Vec<Entry>> {
+        let e = &self.index[i];
+        let mut raw = vec![0u8; e.len as usize];
+        {
+            let mut f = self.file.borrow_mut();
+            f.seek(SeekFrom::Start(e.offset))?;
+            f.read_exact(&mut raw)?;
+        }
+        let bad = Error::Corrupt { offset: e.offset };
+        let (body, crc) = raw.split_at(raw.len() - 4);
+        if crc32(body) != u32_at(crc, 0) {
+            return Err(bad);
+        }
+        let mut out: Vec<Entry> = Vec::new();
+        let mut at = 0usize;
+        while at < body.len() {
+            if body.len() < at + ENTRY_HEAD {
+                return Err(Error::Corrupt { offset: e.offset });
+            }
+            let flag = body[at];
+            let klen = u32_at(body, at + 1) as usize;
+            let vlen = u32_at(body, at + 5) as usize;
+            at += ENTRY_HEAD;
+            let end = at.checked_add(klen).and_then(|n| n.checked_add(vlen));
+            match end {
+                Some(end) if end <= body.len() && (flag == 1 || (flag == 0 && vlen == 0)) => {
+                    let key = body[at..at + klen].to_vec();
+                    let value = if flag == 1 { Some(body[at + klen..end].to_vec()) } else { None };
+                    if let Some(prev) = out.last() {
+                        if prev.0 >= key {
+                            return Err(Error::Corrupt { offset: e.offset });
+                        }
+                    }
+                    out.push((key, value));
+                    at = end;
+                }
+                _ => return Err(Error::Corrupt { offset: e.offset }),
+            }
+        }
+        if out.first().map(|x| &x.0) != Some(&e.first_key) {
+            return Err(Error::Corrupt { offset: e.offset });
+        }
+        Ok(out)
+    }
+
+    /// `Ok(None)`: absent. `Ok(Some(None))`: tombstone. `Ok(Some(Some(v)))`: value. Reads ONE block.
+    pub fn get(&self, key: &[u8]) -> Result<Option<Option<Vec<u8>>>> {
+        let after = self.index.partition_point(|e| e.first_key.as_slice() <= key);
+        if after == 0 {
+            return Ok(None);
+        }
+        let block = self.read_block(after - 1)?;
+        Ok(block.into_iter().find(|(k, _)| k.as_slice() == key).map(|(_, v)| v))
+    }
+
+    /// Every entry in key order; reads and verifies every block and the entry count.
+    pub fn iter_all(&self) -> Result<Vec<Entry>> {
+        let mut all: Vec<Entry> = Vec::new();
+        for i in 0..self.index.len() {
+            all.extend(self.read_block(i)?);
+        }
+        if all.len() as u64 != self.entries {
+            return Err(Error::Corrupt { offset: 0 });
+        }
+        Ok(all)
+    }
+}
