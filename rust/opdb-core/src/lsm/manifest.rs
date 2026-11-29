@@ -1,1 +1,111 @@
-//! LSM manifest (L08, TASK-049). Empty on purpose: the module is declared in mod.rs already.
+//! LSM manifest (L08): the single source of truth for which SSTables are live. EXPERIMENTAL format.
+//!
+//! `MANIFEST`: magic `OPDBMAN\0`, version u32 (0), entry count u32, then per table: name length u32, name
+//! (UTF-8), level u32, sequence u64; ends with crc32 u32 over everything before it. All integers little-endian.
+//! Written as `MANIFEST.tmp`, synced, renamed, then the directory is synced.
+
+use crate::{crc32, Error, Result};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Write};
+use std::path::Path;
+
+pub const MANIFEST_NAME: &str = "MANIFEST";
+const MAGIC: &[u8; 8] = b"OPDBMAN\0";
+const VERSION: u32 = 0;
+const MAX_NAME: usize = 255;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ManifestEntry {
+    pub name: String,
+    pub level: u32,
+    /// Sequence number; for a flushed table it is the sequence of the WAL segment it came from.
+    pub seq: u64,
+}
+
+fn encode(entries: &[ManifestEntry]) -> Result<Vec<u8>> {
+    let mut out = Vec::new();
+    out.extend_from_slice(MAGIC);
+    out.extend_from_slice(&VERSION.to_le_bytes());
+    out.extend_from_slice(&u32::try_from(entries.len()).map_err(|_| invalid("too many tables"))?.to_le_bytes());
+    for e in entries {
+        if e.name.is_empty() || e.name.len() > MAX_NAME || e.name.contains(['/', '\\', '\0']) {
+            return Err(invalid("invalid table name"));
+        }
+        out.extend_from_slice(&(e.name.len() as u32).to_le_bytes());
+        out.extend_from_slice(e.name.as_bytes());
+        out.extend_from_slice(&e.level.to_le_bytes());
+        out.extend_from_slice(&e.seq.to_le_bytes());
+    }
+    let crc = crc32(&out);
+    out.extend_from_slice(&crc.to_le_bytes());
+    Ok(out)
+}
+
+fn invalid(msg: &str) -> Error {
+    Error::Io(io::Error::new(io::ErrorKind::InvalidInput, msg.to_string()))
+}
+
+/// Atomically replaces the manifest in `dir`.
+pub fn write_manifest(dir: impl AsRef<Path>, entries: &[ManifestEntry]) -> Result<()> {
+    let dir = dir.as_ref();
+    let bytes = encode(entries)?;
+    let tmp = dir.join("MANIFEST.tmp");
+    let result = (|| -> Result<()> {
+        let mut f = OpenOptions::new().write(true).create(true).truncate(true).open(&tmp)?;
+        f.write_all(&bytes)?;
+        f.sync_all()?;
+        fs::rename(&tmp, dir.join(MANIFEST_NAME))?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result?;
+    // Make the rename itself durable. Not every platform can fsync a directory; ignore that case.
+    if let Ok(d) = File::open(dir) {
+        let _ = d.sync_all();
+    }
+    Ok(())
+}
+
+/// Reads the manifest; a missing file is an empty list. Damage is an error, never a silently different list.
+pub fn read_manifest(dir: impl AsRef<Path>) -> Result<Vec<ManifestEntry>> {
+    let bytes = match fs::read(dir.as_ref().join(MANIFEST_NAME)) {
+        Ok(b) => b,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e.into()),
+    };
+    if bytes.len() < 12 + 4 || &bytes[..8] != MAGIC {
+        return Err(Error::BadMagic);
+    }
+    let version = u32::from_le_bytes(bytes[8..12].try_into().unwrap());
+    if version != VERSION {
+        return Err(Error::UnsupportedVersion(version));
+    }
+    let (body, crc) = bytes.split_at(bytes.len() - 4);
+    if crc32(body) != u32::from_le_bytes(crc.try_into().unwrap()) {
+        return Err(Error::Corrupt { offset: 0 });
+    }
+    let bad = || Error::Corrupt { offset: 0 };
+    if body.len() < 16 {
+        return Err(bad());
+    }
+    let count = u32::from_le_bytes(body[12..16].try_into().unwrap()) as usize;
+    let mut at = 16usize;
+    let mut out = Vec::new();
+    for _ in 0..count {
+        let end = at.checked_add(4).filter(|e| *e <= body.len()).ok_or_else(bad)?;
+        let n = u32::from_le_bytes(body[at..end].try_into().unwrap()) as usize;
+        at = end;
+        let end = at.checked_add(n).and_then(|e| e.checked_add(12)).filter(|e| *e <= body.len()).ok_or_else(bad)?;
+        let name = std::str::from_utf8(&body[at..at + n]).map_err(|_| bad())?.to_string();
+        let level = u32::from_le_bytes(body[at + n..at + n + 4].try_into().unwrap());
+        let seq = u64::from_le_bytes(body[at + n + 4..at + n + 12].try_into().unwrap());
+        at = end;
+        out.push(ManifestEntry { name, level, seq });
+    }
+    if at != body.len() {
+        return Err(bad());
+    }
+    Ok(out)
+}
