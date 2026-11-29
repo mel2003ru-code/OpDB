@@ -1,0 +1,50 @@
+name: Benchmark — SQLite vs OpDB (manual)
+# Runs the benchmark harness (experiments/bench, TASK-035..038) on a GitHub-hosted runner instead of the shared
+# VPS1: a dedicated VM, the same for every contender in one run. The numbers are still a cloud VM's numbers and
+# carry no speed claim by themselves; the JSON keeps the machine description next to every result.
+on:
+  workflow_dispatch:
+    inputs:
+      sizes:
+        description: 'Row counts, comma separated'
+        default: '10000,100000'
+      runs:
+        description: 'Runs per cell (the protocol asks for at least 15)'
+        default: '15'
+      value_bytes:
+        description: 'Value size in bytes (8 enables the numeric Lens)'
+        default: '8'
+permissions:
+  contents: read
+
+concurrency:
+  group: benchmark
+  cancel-in-progress: false
+
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Describe the machine
+        run: |
+          mkdir -p bench-out
+          { uname -a; nproc; free -m; df -h .; lscpu | head -20; python --version; python -c "import sqlite3; print('sqlite', sqlite3.sqlite_version)"; } | tee bench-out/machine.txt
+      - name: Unit tests of the harness first (a broken harness must not produce numbers)
+        run: python -m unittest tests.test_bench_core_035 tests.test_bench_opdb_036 tests.test_bench_range_037 tests.test_bench_txn_038 -v
+      - name: Run the benchmark (every answer is verified against the model before it is timed)
+        run: |
+          python -m experiments.bench.run \
+            --sizes "${{ inputs.sizes }}" --runs "${{ inputs.runs }}" --seed 1 \
+            --value-bytes "${{ inputs.value_bytes }}" --synchronous FULL \
+            --contenders all --workloads all --json bench-out/results.json | tee bench-out/table.txt
+      # The Rust LSM contender is added here once its benchmark adapter (L15, TASK-055) exists.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-${{ github.run_id }}
+          path: bench-out/
+          retention-days: 90
