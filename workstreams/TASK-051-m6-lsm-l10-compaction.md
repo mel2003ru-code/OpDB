@@ -29,6 +29,33 @@ of tables after compaction is smaller than before in an overwrite-heavy case); `
   Use a small deterministic generator (an LCG with a fixed seed) instead of a crate for random data.
 - Keys are byte strings compared bytewise; empty values are allowed; empty keys are rejected by nothing here.
 - Existing tests must pass unchanged. Design: `docs/LSM_DESIGN.md`. The on-disk format is EXPERIMENTAL.
+## Current code you build on (checked against main after L09, 2026-11-29)
+- `src/lsm/db.rs` `Db` fields: `dir: PathBuf`, `policy: SyncPolicy`, `mem: Memtable`, `wal: Option<WalWriter>`,
+  `wal_path: PathBuf`, `wal_seq: u64`, `tables: Vec<(ManifestEntry, SsTable)>` (oldest first), `torn: Option<u64>`,
+  `closed: bool`. Methods you keep unchanged: `open`, `torn_tail`, `repair`, `write_batch`, `put`, `delete`,
+  `try_get`, `get`, `scan_all`, `scan`, `close`, `table_count`. Private helpers `sst_name(seq)`, `wal_name(seq)`.
+  `flush` writes `sst-<wal_seq>.sst`, then the manifest, then a new WAL `wal-<wal_seq+1>.log`, then deletes the old WAL.
+- `src/lsm/sstable.rs`: `pub type Entry = (Vec<u8>, Option<Vec<u8>>)`; `write_sstable(path, &[Entry]) -> Result<u64>`
+  (keys strictly ascending); `SsTable::open(path)`, `SsTable::iter_all(&self) -> Result<Vec<Entry>>`, `get`, `len`.
+- `src/lsm/manifest.rs`: `ManifestEntry { name: String, level: u32, seq: u64 }`,
+  `write_manifest(dir, &[ManifestEntry]) -> Result<()>`, `read_manifest(dir)`.
+
+## The one rule that decides correctness: the sequence number of the compacted table
+`Db::open` treats every WAL segment whose seq is `<=` the largest table seq in the manifest as already flushed and
+DELETES it. Therefore the compacted table MUST get `seq = the largest seq among the tables being merged` (NOT
+`wal_seq`, NOT a new larger number): a larger seq would make the next open delete the live WAL and lose every write
+made after the compaction. Give it a distinct file name so it cannot collide with a flushed table:
+`format!("sst-{seq:08}-c.sst")` (`open` keeps every file the manifest lists). `compact` is a no-op when fewer than
+2 tables exist. Order: read and merge all tables, write the merged table (skip it when the merge result is empty),
+write the manifest listing ONLY it (or an empty list), then delete the old table files, then update `self.tables`.
+`flush` calls `compact()` at its end when `table_count() >= 4`.
+
+## Extra tests the file must include (besides the ones above)
+- After a compaction, write more batches WITHOUT flushing, drop the `Db` without `close`, reopen: those writes are
+  still there (the live WAL survived). This is the test for the rule above.
+- Compacting a store whose keys were all deleted leaves `table_count() == 0`, an empty `scan_all`, and a reopen
+  that still accepts writes.
+
 ## Scope
 Files named above only, about 450 lines or fewer together, one task PR. Standard library only, no `Cargo.toml` change,
 no protected files, no paid models. Do not call the engine fast or correct beyond what the tests show.
