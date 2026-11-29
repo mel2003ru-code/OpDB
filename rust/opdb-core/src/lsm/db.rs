@@ -1,56 +1,122 @@
-//! LSM database (L05): memtable + write-ahead log. No SSTables yet (L06..L12).
+//! LSM database (L05 memtable + WAL, L08 flush and manifest, reads across tables).
 //!
-//! `write_batch` appends ONE WAL record, then applies the batch to the memtable. Opening replays the
-//! WAL. A torn WAL tail is reported by `torn_tail()` and never cut automatically: writes return
-//! `Error::TailNotRepaired` until `repair()`.
+//! `write_batch` appends ONE WAL record, then applies the batch to the memtable. `flush` turns the memtable
+//! into an SSTable listed in the MANIFEST and starts a new WAL segment. Opening reads the manifest, opens
+//! every listed table and replays the WAL segments newer than the last flush. A torn WAL tail is reported by
+//! `torn_tail()` and never cut automatically: writes return `Error::TailNotRepaired` until `repair()`.
+//!
+//! Files in the directory: `MANIFEST`, `sst-<seq>.sst`, `wal-<seq>.log` (seq is 8 digits). A table is
+//! flushed from the WAL segment with the same seq; segments with seq <= the newest table's seq are obsolete.
 
+use super::manifest::{read_manifest, write_manifest, ManifestEntry};
 use super::memtable::Memtable;
+use super::sstable::{write_sstable, Entry, SsTable};
 use super::wal::{read_wal, repair_wal, WalWriter, WAL_HEADER_LEN, WAL_MAGIC};
 use super::SyncPolicy;
 use crate::{Error, Op, Result};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const WAL_NAME: &str = "wal-00000001.log";
+fn wal_name(seq: u64) -> String {
+    format!("wal-{seq:08}.log")
+}
+
+fn sst_name(seq: u64) -> String {
+    format!("sst-{seq:08}.sst")
+}
+
+fn wal_seq_of(name: &str) -> Option<u64> {
+    let digits = name.strip_prefix("wal-")?.strip_suffix(".log")?;
+    if digits.len() == 8 && digits.bytes().all(|b| b.is_ascii_digit()) {
+        digits.parse().ok()
+    } else {
+        None
+    }
+}
 
 pub struct Db {
+    dir: PathBuf,
     policy: SyncPolicy,
     mem: Memtable,
     wal: Option<WalWriter>,
     wal_path: PathBuf,
+    wal_seq: u64,
+    /// Live tables, oldest first.
+    tables: Vec<(ManifestEntry, SsTable)>,
     torn: Option<u64>,
     closed: bool,
 }
 
 impl Db {
-    /// Opens (creating when needed) the database directory and replays its WAL.
+    /// Opens (creating when needed) the database directory, its tables and replays the live WAL segments.
     pub fn open(dir: impl AsRef<Path>, policy: SyncPolicy) -> Result<Db> {
-        let dir = dir.as_ref();
-        fs::create_dir_all(dir)?;
-        let wal_path = dir.join(WAL_NAME);
+        let dir = dir.as_ref().to_path_buf();
+        fs::create_dir_all(&dir)?;
+        let manifest = read_manifest(&dir)?;
+        let mut tables = Vec::new();
+        let mut flushed = 0u64;
+        let listed: Vec<String> = manifest.iter().map(|e| e.name.clone()).collect();
+        for entry in manifest {
+            flushed = flushed.max(entry.seq);
+            let table = SsTable::open(dir.join(&entry.name))?;
+            tables.push((entry, table));
+        }
+        // Live WAL segments: newer than the last flush, replayed oldest first.
+        let mut live: Vec<u64> = Vec::new();
+        for item in fs::read_dir(&dir)? {
+            let item = item?;
+            let file_name = item.file_name();
+            let name = file_name.to_str().unwrap_or("");
+            if let Some(seq) = wal_seq_of(name) {
+                if seq > flushed {
+                    live.push(seq);
+                } else {
+                    let _ = fs::remove_file(item.path()); // flushed already: obsolete
+                }
+            } else if name.ends_with(".tmp")
+                || (name.starts_with("sst-") && name.ends_with(".sst") && !listed.iter().any(|l| l == name))
+            {
+                // Leftovers of a crashed flush: the manifest is the single source of truth for live tables.
+                let _ = fs::remove_file(item.path());
+            }
+        }
+        live.sort_unstable();
         let mut mem = Memtable::new();
         let mut torn = None;
         let mut wal = None;
-        if wal_path.exists() {
-            // A crash between creating the file and writing its header leaves a header prefix and no data.
-            let raw = fs::read(&wal_path)?;
-            if raw.len() < WAL_HEADER_LEN as usize && WAL_MAGIC.starts_with(&raw[..raw.len().min(8)]) {
-                fs::remove_file(&wal_path)?;
-            }
+        let (wal_seq, wal_path) = match live.last() {
+            Some(&last) => (last, dir.join(wal_name(last))),
+            None => (flushed + 1, dir.join(wal_name(flushed + 1))),
+        };
+        if live.is_empty() {
+            wal = Some(WalWriter::create(&wal_path, policy)?);
         }
-        if wal_path.exists() {
-            let replay = read_wal(&wal_path)?;
+        for (i, seq) in live.iter().enumerate() {
+            let path = dir.join(wal_name(*seq));
+            // A crash between creating the file and writing its header leaves a header prefix and no data.
+            let raw = fs::read(&path)?;
+            if raw.len() < WAL_HEADER_LEN as usize && WAL_MAGIC.starts_with(&raw[..raw.len().min(8)]) {
+                fs::remove_file(&path)?;
+                if i + 1 == live.len() {
+                    wal = Some(WalWriter::create(&path, policy)?);
+                }
+                continue;
+            }
+            let replay = read_wal(&path)?;
             for batch in &replay.batches {
                 mem.apply(batch);
             }
-            torn = replay.torn_tail;
-            if torn.is_none() {
-                wal = Some(WalWriter::open_append(&wal_path, policy)?);
+            if i + 1 == live.len() {
+                torn = replay.torn_tail;
+                if torn.is_none() {
+                    wal = Some(WalWriter::open_append(&path, policy)?);
+                }
+            } else if let Some(offset) = replay.torn_tail {
+                return Err(Error::Corrupt { offset });
             }
-        } else {
-            wal = Some(WalWriter::create(&wal_path, policy)?);
         }
-        Ok(Db { policy, mem, wal, wal_path, torn, closed: false })
+        Ok(Db { dir, policy, mem, wal, wal_path, wal_seq, tables, torn, closed: false })
     }
 
     /// Offset of an unreplayed damaged WAL tail found at open, until `repair()`.
@@ -92,12 +158,99 @@ impl Db {
         self.write_batch(&[Op::Delete(key.to_vec())])
     }
 
-    /// A tombstone gives `None`.
-    pub fn get(&self, key: &[u8]) -> Option<Vec<u8>> {
-        self.mem.get(key).and_then(|v| v.map(|x| x.to_vec()))
+    /// Turns the memtable into an SSTable, lists it in the manifest, then starts a new WAL segment and
+    /// removes the old one, in that order. An empty memtable is a no-op. If a step after the manifest write
+    /// fails the handle is closed (reopen to continue): the data is safe in the table.
+    pub fn flush(&mut self) -> Result<()> {
+        if self.closed {
+            return Err(Error::Closed);
+        }
+        if self.torn.is_some() {
+            return Err(Error::TailNotRepaired);
+        }
+        if self.mem.is_empty() {
+            return Ok(());
+        }
+        let seq = self.wal_seq;
+        let entries: Vec<Entry> = self.mem.iter().map(|(k, v)| (k.to_vec(), v.map(|x| x.to_vec()))).collect();
+        let name = sst_name(seq);
+        write_sstable(self.dir.join(&name), &entries)?;
+        let entry = ManifestEntry { name: name.clone(), level: 0, seq };
+        let mut listed: Vec<ManifestEntry> = self.tables.iter().map(|(e, _)| e.clone()).collect();
+        listed.push(entry.clone());
+        if let Err(e) = write_manifest(&self.dir, &listed) {
+            let _ = fs::remove_file(self.dir.join(&name));
+            return Err(e);
+        }
+        let after = (|| -> Result<(WalWriter, SsTable)> {
+            let table = SsTable::open(self.dir.join(&name))?;
+            let new_wal = WalWriter::create(self.dir.join(wal_name(seq + 1)), self.policy)?;
+            Ok((new_wal, table))
+        })();
+        let (new_wal, table) = match after {
+            Ok(x) => x,
+            Err(e) => {
+                self.closed = true;
+                self.wal = None;
+                return Err(e);
+            }
+        };
+        if let Some(mut old) = self.wal.take() {
+            let _ = old.close();
+        }
+        let _ = fs::remove_file(&self.wal_path);
+        self.wal = Some(new_wal);
+        self.wal_seq = seq + 1;
+        self.wal_path = self.dir.join(wal_name(seq + 1));
+        self.tables.push((entry, table));
+        self.mem = Memtable::new();
+        Ok(())
     }
 
-    /// Live entries whose key starts with `prefix`, in byte order. Memtable only for now (SSTables come in L12).
+    /// Number of live SSTables.
+    pub fn table_count(&self) -> usize {
+        self.tables.len()
+    }
+
+    /// Memtable first, then the tables from the newest to the oldest; the first hit wins and a tombstone
+    /// ends the search with `None`.
+    pub fn try_get(&self, key: &[u8]) -> Result<Option<Vec<u8>>> {
+        if let Some(hit) = self.mem.get(key) {
+            return Ok(hit.map(|v| v.to_vec()));
+        }
+        for (_, table) in self.tables.iter().rev() {
+            if let Some(hit) = table.get(key)? {
+                return Ok(hit);
+            }
+        }
+        Ok(None)
+    }
+
+    /// Like `try_get`, but panics when a table cannot be read: a damaged table must never look like a
+    /// missing key. Use `try_get` where the error should be handled.
+    pub fn get(&self, key: &[u8]) -> Option<Vec<u8>> {
+        self.try_get(key).expect("lsm: table read failed; use try_get to handle it")
+    }
+
+    /// Live entries whose key starts with `prefix`, in byte order, across the memtable and all tables.
+    pub fn scan_all(&self, prefix: &[u8]) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
+        let mut merged: BTreeMap<Vec<u8>, Option<Vec<u8>>> = BTreeMap::new();
+        for (_, table) in &self.tables {
+            for (k, v) in table.iter_all()? {
+                if k.starts_with(prefix) {
+                    merged.insert(k, v);
+                }
+            }
+        }
+        for (k, v) in self.mem.iter() {
+            if k.starts_with(prefix) {
+                merged.insert(k.to_vec(), v.map(|x| x.to_vec()));
+            }
+        }
+        Ok(merged.into_iter().filter_map(|(k, v)| v.map(|v| (k, v))).collect())
+    }
+
+    /// Live memtable entries whose key starts with `prefix` (the tables are NOT consulted: use `scan_all`).
     pub fn scan(&self, prefix: &[u8]) -> Vec<(Vec<u8>, Vec<u8>)> {
         self.mem
             .iter()
