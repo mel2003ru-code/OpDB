@@ -203,7 +203,7 @@ impl SsTable {
         let start = self.index.partition_point(|e| e.first_key.as_slice() <= prefix)
             .saturating_sub(1);
         PrefixCursor { table: self, prefix, next_block: start,
-            entries: Vec::new().into_iter(), done: false }
+            entries: Vec::new().into_iter() }
     }
 
     /// Reads and verifies the footer and the index block.
