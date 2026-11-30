@@ -104,3 +104,20 @@ fn limited_scan_does_not_read_later_corrupt_block() {
     assert_eq!(db.scan_limit(b"a",1).unwrap(),vec![(vec![b'a',0],vec![0;3000])]);
     assert!(db.scan_all(b"a").is_err());
 }
+
+#[test]
+fn limited_scan_does_not_read_an_entirely_later_table() {
+    let tmp=Temp::new();
+    let mut db=Db::open(&tmp.0,SyncPolicy::EveryBatch).unwrap();
+    db.put(b"a",b"first").unwrap();
+    db.flush().unwrap();
+    db.put(b"z",&vec![9;3000]).unwrap();
+    db.flush().unwrap();
+    let path=tmp.0.join("sst-00000002.sst");
+    let mut f=OpenOptions::new().read(true).write(true).open(path).unwrap();
+    f.seek(SeekFrom::Start(20)).unwrap();
+    let mut b=[0]; f.read_exact(&mut b).unwrap(); b[0]^=1;
+    f.seek(SeekFrom::Start(20)).unwrap(); f.write_all(&b).unwrap(); f.sync_all().unwrap();
+    assert_eq!(db.scan_limit(b"",1).unwrap(),vec![(b"a".to_vec(),b"first".to_vec())]);
+    assert!(db.scan_all(b"").is_err());
+}
