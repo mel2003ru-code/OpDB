@@ -30,6 +30,32 @@ each crash point must give: `AfterSstWritten` gives the pre-operation state and 
   Use a small deterministic generator (an LCG with a fixed seed) instead of a crate for random data.
 - Keys are byte strings compared bytewise; empty values are allowed; empty keys are rejected by nothing here.
 - Existing tests must pass unchanged. Design: `docs/LSM_DESIGN.md`. The on-disk format is EXPERIMENTAL.
+## Current code you build on (checked against main after L10, 2026-11-30)
+- `open` ALREADY deletes `*.tmp` files, `sst-*.sst` files the manifest does not list, and WAL segments whose seq is
+  `<=` the largest table seq. Your job there: record the names it deletes so `recovered_orphans()` returns them
+  (sorted). Do not change what it deletes.
+- `flush` steps, in order: (1) `write_sstable(sst-<wal_seq>.sst)`, (2) `write_manifest(...)` listing it,
+  (3) `SsTable::open` + `WalWriter::create(wal-<wal_seq+1>.log)`, (4) close and delete the old WAL, (5) update memory.
+- `compact` steps, in order: (1) merge and `write_sstable(sst-<maxseq>-c.sst)` (skipped when the result is empty),
+  (2) `write_manifest` listing only it, (3) delete the old table files, (4) update `self.tables`.
+- Put the crash points exactly here: `AfterSstWritten` = after step 1, `AfterManifestWritten` = after step 2,
+  `AfterOldFilesDeleted` = after the deletion step (flush step 4, compact step 3). At a crash point: set
+  `self.closed = true` and return `Err(Error::Closed)` immediately, doing nothing else (simulates a kill).
+  `set_crash_point(None)` clears it. Add `CrashPoint` and `set_crash_point` to `db.rs` (`#[doc(hidden)]` is enough).
+
+## What each crash point must give after `drop` (no `close`) and `Db::open`
+The logical data is the same before and after a flush or a compaction, so the test checks DATA = model at every
+point, plus these exact facts:
+| operation | point | `table_count()` after reopen | `recovered_orphans()` contains |
+| --- | --- | --- | --- |
+| flush | AfterSstWritten | as before the flush | the new `sst-<seq>.sst` |
+| flush | AfterManifestWritten | before + 1 | the old `wal-<seq>.log` |
+| flush | AfterOldFilesDeleted | before + 1 | nothing |
+| compact | AfterSstWritten | as before (e.g. 3) | the new `...-c.sst` |
+| compact | AfterManifestWritten | 1 | the old table files |
+| compact | AfterOldFilesDeleted | 1 | nothing |
+After each reopen: a `put` works, a second reopen gives the same data. Use `SyncPolicy::EveryBatch`.
+
 ## Scope
 Files named above only, about 450 lines or fewer together, one task PR. Standard library only, no `Cargo.toml` change,
 no protected files, no paid models. Do not call the engine fast or correct beyond what the tests show.
