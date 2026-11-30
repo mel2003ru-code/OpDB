@@ -14,7 +14,6 @@ use super::sstable::{write_sstable, Entry, SsTable};
 use super::wal::{read_wal, repair_wal, WalWriter, WAL_HEADER_LEN, WAL_MAGIC};
 use super::SyncPolicy;
 use crate::{Error, Op, Result};
-use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -357,22 +356,50 @@ impl Db {
         self.try_get(key).expect("lsm: table read failed; use try_get to handle it")
     }
 
-    /// Live entries whose key starts with `prefix`, in byte order, across the memtable and all tables.
+    /// Live entries whose key starts with prefix, in byte order.
     pub fn scan_all(&self, prefix: &[u8]) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
-        let mut merged: BTreeMap<Vec<u8>, Option<Vec<u8>>> = BTreeMap::new();
-        for (_, table) in &self.tables {
-            for (k, v) in table.iter_all()? {
-                if k.starts_with(prefix) {
-                    merged.insert(k, v);
+        self.scan_limit(prefix, usize::MAX)
+    }
+
+    /// Merge lazy block cursors and the memtable; stop at limit live keys.
+    /// A tombstone from the newest source suppresses all older versions.
+    pub fn scan_limit(&self, prefix: &[u8], limit: usize) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
+        if limit == 0 { return Ok(Vec::new()); }
+        let mut sources: Vec<_> = self.tables.iter()
+            .map(|(_, table)| table.prefix_cursor(prefix)).collect();
+        let mut heads: Vec<Option<Entry>> = vec![None; sources.len()];
+        let mut advance = vec![true; sources.len()];
+        let mut mem = self.mem.iter().skip_while(|(k, _)| *k < prefix)
+            .take_while(|(k, _)| k.starts_with(prefix)).peekable();
+        let mut out = Vec::new();
+        loop {
+            for i in 0..sources.len() {
+                if advance[i] {
+                    heads[i] = sources[i].next_entry()?;
+                    advance[i] = false;
                 }
             }
-        }
-        for (k, v) in self.mem.iter() {
-            if k.starts_with(prefix) {
-                merged.insert(k.to_vec(), v.map(|x| x.to_vec()));
+            let key = heads.iter().filter_map(|e| e.as_ref().map(|(k, _)| k.as_slice()))
+                .chain(mem.peek().map(|(k, _)| *k))
+                .min().map(|k| k.to_vec());
+            let Some(key) = key else { break; };
+            let mut value = None;
+            for i in 0..heads.len() {
+                if heads[i].as_ref().is_some_and(|(k, _)| *k == key) {
+                    value = heads[i].take().unwrap().1;
+                    advance[i] = true;
+                }
+            }
+            if mem.peek().is_some_and(|(k, _)| *k == key.as_slice()) {
+                value = mem.next().unwrap().1.map(|v| v.to_vec());
+            }
+            if let Some(value) = value {
+                out.push((key, value));
+                // No cursor is advanced after the last requested live key.
+                if out.len() == limit { break; }
             }
         }
-        Ok(merged.into_iter().filter_map(|(k, v)| v.map(|v| (k, v))).collect())
+        Ok(out)
     }
 
     /// Live memtable entries whose key starts with `prefix` (the tables are NOT consulted: use `scan_all`).
