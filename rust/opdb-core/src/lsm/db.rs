@@ -367,27 +367,28 @@ impl Db {
         if limit == 0 { return Ok(Vec::new()); }
         let mut sources: Vec<_> = self.tables.iter()
             .map(|(_, table)| table.prefix_cursor(prefix)).collect();
-        let mut heads: Vec<Option<Entry>> = vec![None; sources.len()];
-        let mut advance = vec![true; sources.len()];
         let mut mem = self.mem.iter().skip_while(|(k, _)| *k < prefix)
             .take_while(|(k, _)| k.starts_with(prefix)).peekable();
         let mut out = Vec::new();
         loop {
-            for i in 0..sources.len() {
-                if advance[i] {
-                    heads[i] = sources[i].next_entry()?;
-                    advance[i] = false;
-                }
-            }
-            let key = heads.iter().filter_map(|e| e.as_ref().map(|(k, _)| k.as_slice()))
+            let key = sources.iter().filter_map(|source| source.lower_bound())
                 .chain(mem.peek().map(|(k, _)| *k))
                 .min().map(|k| k.to_vec());
             let Some(key) = key else { break; };
+            let mut prepared = false;
+            for source in &mut sources {
+                if source.lower_bound() == Some(key.as_slice()) && !source.has_entry() {
+                    source.prepare_one_block()?;
+                    prepared = true;
+                }
+            }
+            if prepared {
+                continue;
+            }
             let mut value = None;
-            for i in 0..heads.len() {
-                if heads[i].as_ref().is_some_and(|(k, _)| *k == key) {
-                    value = heads[i].take().unwrap().1;
-                    advance[i] = true;
+            for source in &mut sources {
+                if source.lower_bound() == Some(key.as_slice()) {
+                    value = source.pop_entry().expect("prepared cursor").1;
                 }
             }
             if mem.peek().is_some_and(|(k, _)| *k == key.as_slice()) {
@@ -395,7 +396,6 @@ impl Db {
             }
             if let Some(value) = value {
                 out.push((key, value));
-                // No cursor is advanced after the last requested live key.
                 if out.len() == limit { break; }
             }
         }
