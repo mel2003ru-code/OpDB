@@ -154,41 +154,47 @@ fn u64_at(b: &[u8], at: usize) -> u64 {
     u64::from_le_bytes(b[at..at + 8].try_into().unwrap())
 }
 
-/// Lazily reads only blocks that can intersect a prefix, in key order.
+/// A block cursor with a lower bound known from the index before disk I/O.
 pub(super) struct PrefixCursor<'a> {
     table: &'a SsTable,
     prefix: &'a [u8],
     next_block: usize,
     entries: std::vec::IntoIter<Entry>,
-    done: bool,
 }
 
 impl PrefixCursor<'_> {
-    pub(super) fn next_entry(&mut self) -> Result<Option<Entry>> {
-        while !self.done {
-            if let Some(entry) = self.entries.next() {
-                if entry.0.as_slice() < self.prefix {
-                    continue;
-                }
-                if entry.0.starts_with(self.prefix) {
-                    return Ok(Some(entry));
-                }
-                self.done = true;
-                break;
-            }
-            let Some(index) = self.table.index.get(self.next_block) else {
-                self.done = true;
-                break;
-            };
-            if index.first_key.as_slice() > self.prefix
-                && !index.first_key.starts_with(self.prefix) {
-                self.done = true;
-                break;
-            }
-            self.entries = self.table.read_block(self.next_block)?.into_iter();
-            self.next_block += 1;
+    pub(super) fn lower_bound(&self) -> Option<&[u8]> {
+        if let Some((key, _)) = self.entries.as_slice().first() {
+            return key.starts_with(self.prefix).then_some(key.as_slice());
         }
-        Ok(None)
+        let index = self.table.index.get(self.next_block)?;
+        let key = index.first_key.as_slice();
+        if key > self.prefix && !key.starts_with(self.prefix) {
+            return None;
+        }
+        Some(key.max(self.prefix))
+    }
+
+    pub(super) fn has_entry(&self) -> bool {
+        !self.entries.as_slice().is_empty()
+    }
+
+    /// Materialize at most one block. The merge recomputes its minimum
+    /// after every such read rather than speculatively reading later blocks.
+    pub(super) fn prepare_one_block(&mut self) -> Result<()> {
+        if self.has_entry() || self.lower_bound().is_none() {
+            return Ok(());
+        }
+        let block = self.table.read_block(self.next_block)?;
+        self.next_block += 1;
+        self.entries = block.into_iter()
+            .skip_while(|(k, _)| k.as_slice() < self.prefix)
+            .collect::<Vec<_>>().into_iter();
+        Ok(())
+    }
+
+    pub(super) fn pop_entry(&mut self) -> Option<Entry> {
+        self.entries.next()
     }
 }
 
