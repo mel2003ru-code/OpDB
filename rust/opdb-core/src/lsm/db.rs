@@ -240,6 +240,20 @@ impl Db {
         let seq = self.tables.iter().map(|(e, _)| e.seq).max().unwrap_or(0);
         let mut listed = Vec::new();
         let mut new_table = None;
+        if live.is_empty() {
+            // An empty manifest cannot retain the flushed sequence watermark.
+            // Retire every obsolete WAL durably while the old manifest still
+            // protects the data, before publishing an empty manifest.
+            for item in fs::read_dir(&self.dir)? {
+                let item = item?;
+                if item.file_name().to_str().and_then(wal_seq_of)
+                    .map_or(false, |n| n <= seq)
+                {
+                    fs::remove_file(item.path())?;
+                }
+            }
+            sync_dir(&self.dir)?;
+        }
         if !live.is_empty() {
             let name = format!("sst-{seq:08}-c.sst");
             let entries: Vec<Entry> = live.into_iter().map(|(k, v)| (k, Some(v))).collect();
@@ -415,4 +429,62 @@ mod durability_regressions {
             assert_eq!(db.try_get(b"d").unwrap(), Some(b"later".to_vec()));
         }
     }
+    #[test]
+    fn empty_manifest_never_resurrects_obsolete_wal() {
+        for after in [false, true] {
+            let dir = Temp::new();
+            let mut db = Db::open(&dir.0, SyncPolicy::EveryBatch).unwrap();
+            db.put(b"deleted", b"old value").unwrap();
+            let old_wal = dir.0.join("wal-00000001.log");
+            let saved = fs::read(&old_wal).unwrap();
+            db.flush().unwrap();
+            db.delete(b"deleted").unwrap();
+            db.flush().unwrap();
+            db.put(b"live", b"current WAL").unwrap();
+
+            // Simulate an obsolete WAL left by an earlier failed unlink.
+            fs::write(&old_wal, saved).unwrap();
+            inject_manifest_error_once(after);
+            assert!(matches!(db.compact(), Err(Error::Io(_))));
+            assert!(!old_wal.exists());
+            assert!(dir.0.join("wal-00000003.log").exists());
+            drop(db);
+
+            let mut db = Db::open(&dir.0, SyncPolicy::EveryBatch).unwrap();
+            assert_eq!(db.table_count(), if after { 0 } else { 2 });
+            assert_eq!(db.try_get(b"deleted").unwrap(), None);
+            assert_eq!(db.try_get(b"live").unwrap(), Some(b"current WAL".to_vec()));
+            db.put(b"later", b"ok").unwrap();
+            db.close().unwrap();
+            drop(db);
+            let db = Db::open(&dir.0, SyncPolicy::EveryBatch).unwrap();
+            assert_eq!(db.try_get(b"deleted").unwrap(), None);
+            assert_eq!(db.try_get(b"later").unwrap(), Some(b"ok".to_vec()));
+        }
+    }
+
+    #[test]
+    fn empty_compaction_does_not_publish_when_obsolete_wal_cleanup_fails() {
+        let dir = Temp::new();
+        let mut db = Db::open(&dir.0, SyncPolicy::EveryBatch).unwrap();
+        db.put(b"deleted", b"old value").unwrap();
+        db.flush().unwrap();
+        db.delete(b"deleted").unwrap();
+        db.flush().unwrap();
+        let old_wal = dir.0.join("wal-00000001.log");
+        // A directory at an obsolete WAL path forces remove_file to fail.
+        fs::create_dir(&old_wal).unwrap();
+        let original_manifest = fs::read(dir.0.join("MANIFEST")).unwrap();
+        assert!(matches!(db.compact(), Err(Error::Io(_))));
+        assert_eq!(fs::read(dir.0.join("MANIFEST")).unwrap(), original_manifest);
+        assert_eq!(db.table_count(), 2);
+        assert_eq!(db.try_get(b"deleted").unwrap(), None);
+        fs::remove_dir(&old_wal).unwrap();
+        db.compact().unwrap();
+        assert_eq!(db.table_count(), 0);
+        drop(db);
+        let db = Db::open(&dir.0, SyncPolicy::EveryBatch).unwrap();
+        assert_eq!(db.try_get(b"deleted").unwrap(), None);
+    }
+
 }
