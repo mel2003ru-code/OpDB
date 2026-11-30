@@ -4,6 +4,7 @@ Run from repository root with python -m experiments.bench.lsm_compare.
 No published numbers until a real run finishes; default protocol is 15 runs/cell.
 """
 import argparse
+from contextlib import closing
 import json
 import os
 from pathlib import Path
@@ -52,7 +53,7 @@ def sqlite_one(path, rows, batch):
         start = time.perf_counter_ns()
         db.close()
         close_ms = (time.perf_counter_ns() - start) / 1e6
-    with sqlite3.connect(path) as reopened:
+    with closing(sqlite3.connect(path)) as reopened:
         actual = dict(reopened.execute("SELECT k,v FROM kv"))
         integrity = reopened.execute("PRAGMA integrity_check").fetchone()[0]
     if actual != dict(rows) or integrity != "ok":
