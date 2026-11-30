@@ -154,7 +154,52 @@ fn u64_at(b: &[u8], at: usize) -> u64 {
     u64::from_le_bytes(b[at..at + 8].try_into().unwrap())
 }
 
+/// Lazily reads only blocks that can intersect a prefix, in key order.
+pub(super) struct PrefixCursor<'a> {
+    table: &'a SsTable,
+    prefix: &'a [u8],
+    next_block: usize,
+    entries: std::vec::IntoIter<Entry>,
+    done: bool,
+}
+
+impl PrefixCursor<'_> {
+    pub(super) fn next_entry(&mut self) -> Result<Option<Entry>> {
+        while !self.done {
+            if let Some(entry) = self.entries.next() {
+                if entry.0.as_slice() < self.prefix {
+                    continue;
+                }
+                if entry.0.starts_with(self.prefix) {
+                    return Ok(Some(entry));
+                }
+                self.done = true;
+                break;
+            }
+            let Some(index) = self.table.index.get(self.next_block) else {
+                self.done = true;
+                break;
+            };
+            if index.first_key.as_slice() > self.prefix
+                && !index.first_key.starts_with(self.prefix) {
+                self.done = true;
+                break;
+            }
+            self.entries = self.table.read_block(self.next_block)?.into_iter();
+            self.next_block += 1;
+        }
+        Ok(None)
+    }
+}
+
 impl SsTable {
+    pub(super) fn prefix_cursor<'a>(&'a self, prefix: &'a [u8]) -> PrefixCursor<'a> {
+        let start = self.index.partition_point(|e| e.first_key.as_slice() <= prefix)
+            .saturating_sub(1);
+        PrefixCursor { table: self, prefix, next_block: start,
+            entries: Vec::new().into_iter(), done: false }
+    }
+
     /// Reads and verifies the footer and the index block.
     pub fn open(path: impl AsRef<Path>) -> Result<SsTable> {
         let mut file = File::open(path.as_ref())?;
