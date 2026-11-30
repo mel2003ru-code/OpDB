@@ -46,6 +46,8 @@ pub struct Db {
     tables: Vec<(ManifestEntry, SsTable)>,
     torn: Option<u64>,
     closed: bool,
+    /// Compact automatically at the end of `flush` once this many tables exist (`None`: only `compact()`).
+    compact_at: Option<usize>,
 }
 
 impl Db {
@@ -116,7 +118,7 @@ impl Db {
                 return Err(Error::Corrupt { offset });
             }
         }
-        Ok(Db { dir, policy, mem, wal, wal_path, wal_seq, tables, torn, closed: false })
+        Ok(Db { dir, policy, mem, wal, wal_path, wal_seq, tables, torn, closed: false, compact_at: None })
     }
 
     /// Offset of an unreplayed damaged WAL tail found at open, until `repair()`.
@@ -204,6 +206,63 @@ impl Db {
         self.wal_path = self.dir.join(wal_name(seq + 1));
         self.tables.push((entry, table));
         self.mem = Memtable::new();
+        if self.compact_at.map_or(false, |n| self.tables.len() >= n) {
+            self.compact()?;
+        }
+        Ok(())
+    }
+
+    /// Turn on size-tiered compaction at the end of `flush` (the design uses 4). Off by default.
+    pub fn set_compaction_trigger(&mut self, tables: Option<usize>) {
+        self.compact_at = tables.map(|n| n.max(2));
+    }
+
+    /// Size-tiered compaction: merges every table into one, drops tombstones, installs it through the manifest,
+    /// then deletes the old files. A no-op with fewer than 2 tables. The merged table keeps the LARGEST seq of the
+    /// merged ones (a larger seq would make `open` treat the live WAL as flushed and delete it).
+    pub fn compact(&mut self) -> Result<()> {
+        if self.closed {
+            return Err(Error::Closed);
+        }
+        if self.tables.len() < 2 {
+            return Ok(());
+        }
+        let refs: Vec<&SsTable> = self.tables.iter().map(|(_, t)| t).collect();
+        let live = super::compaction::merge_tables(&refs)?;
+        let seq = self.tables.iter().map(|(e, _)| e.seq).max().unwrap_or(0);
+        let mut listed = Vec::new();
+        let mut new_table = None;
+        if !live.is_empty() {
+            let name = format!("sst-{seq:08}-c.sst");
+            let entries: Vec<Entry> = live.into_iter().map(|(k, v)| (k, Some(v))).collect();
+            write_sstable(self.dir.join(&name), &entries)?;
+            let entry = ManifestEntry { name: name.clone(), level: 1, seq };
+            listed.push(entry.clone());
+            new_table = Some(entry);
+        }
+        if let Err(e) = write_manifest(&self.dir, &listed) {
+            if let Some(entry) = &new_table {
+                let _ = fs::remove_file(self.dir.join(&entry.name));
+            }
+            return Err(e);
+        }
+        let opened = match &new_table {
+            Some(entry) => match SsTable::open(self.dir.join(&entry.name)) {
+                Ok(t) => Some((entry.clone(), t)),
+                Err(e) => {
+                    self.closed = true; // the manifest already lists it: reopen to continue
+                    return Err(e);
+                }
+            },
+            None => None,
+        };
+        let keep = new_table.as_ref().map(|e| e.name.clone());
+        for (entry, _) in self.tables.drain(..) {
+            if Some(&entry.name) != keep.as_ref() {
+                let _ = fs::remove_file(self.dir.join(&entry.name));
+            }
+        }
+        self.tables.extend(opened);
         Ok(())
     }
 
