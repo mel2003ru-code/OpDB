@@ -35,6 +35,15 @@ fn wal_seq_of(name: &str) -> Option<u64> {
     }
 }
 
+/// Test-only simulation points for abrupt interruption of a flush or compaction.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CrashPoint {
+    AfterSstWritten,
+    AfterManifestWritten,
+    AfterOldFilesDeleted,
+}
+
 pub struct Db {
     dir: PathBuf,
     policy: SyncPolicy,
@@ -48,6 +57,8 @@ pub struct Db {
     closed: bool,
     /// Compact automatically at the end of `flush` once this many tables exist (`None`: only `compact()`).
     compact_at: Option<usize>,
+    recovered_orphans: Vec<String>,
+    crash_point: Option<CrashPoint>,
 }
 
 impl Db {
@@ -69,6 +80,7 @@ impl Db {
         sync_dir(&dir)?;
         // Live WAL segments: newer than the last flush, replayed oldest first.
         let mut live: Vec<u64> = Vec::new();
+        let mut recovered_orphans = Vec::new();
         for item in fs::read_dir(&dir)? {
             let item = item?;
             let file_name = item.file_name();
@@ -77,15 +89,20 @@ impl Db {
                 if seq > flushed {
                     live.push(seq);
                 } else {
-                    let _ = fs::remove_file(item.path()); // flushed already: obsolete
+                    if fs::remove_file(item.path()).is_ok() {
+                        recovered_orphans.push(name.to_owned());
+                    }
                 }
             } else if name.ends_with(".tmp")
                 || (name.starts_with("sst-") && name.ends_with(".sst") && !listed.iter().any(|l| l == name))
             {
                 // Leftovers of a crashed flush: the manifest is the single source of truth for live tables.
-                let _ = fs::remove_file(item.path());
+                if fs::remove_file(item.path()).is_ok() {
+                    recovered_orphans.push(name.to_owned());
+                }
             }
         }
+        recovered_orphans.sort();
         live.sort_unstable();
         let mut mem = Memtable::new();
         let mut torn = None;
@@ -122,7 +139,28 @@ impl Db {
             }
         }
         sync_dir(&dir)?;
-        Ok(Db { dir, policy, mem, wal, wal_path, wal_seq, tables, torn, closed: false, compact_at: None })
+        Ok(Db { dir, policy, mem, wal, wal_path, wal_seq, tables, torn,
+            closed: false, compact_at: None, recovered_orphans, crash_point: None })
+    }
+
+    /// Sorted names of obsolete files successfully removed by this open.
+    pub fn recovered_orphans(&self) -> Vec<String> {
+        self.recovered_orphans.clone()
+    }
+
+    /// Simulate abrupt interruption at one of the persistence boundaries.
+    #[doc(hidden)]
+    pub fn set_crash_point(&mut self, point: Option<CrashPoint>) {
+        self.crash_point = point;
+    }
+
+    fn interrupt_at(&mut self, point: CrashPoint) -> Result<()> {
+        if self.crash_point == Some(point) {
+            self.crash_point = None;
+            self.closed = true;
+            return Err(Error::Closed);
+        }
+        Ok(())
     }
 
     /// Offset of an unreplayed damaged WAL tail found at open, until `repair()`.
@@ -181,6 +219,7 @@ impl Db {
         let entries: Vec<Entry> = self.mem.iter().map(|(k, v)| (k.to_vec(), v.map(|x| x.to_vec()))).collect();
         let name = sst_name(seq);
         write_sstable(self.dir.join(&name), &entries)?;
+        self.interrupt_at(CrashPoint::AfterSstWritten)?;
         let entry = ManifestEntry { name: name.clone(), level: 0, seq };
         let mut listed: Vec<ManifestEntry> = self.tables.iter().map(|(e, _)| e.clone()).collect();
         listed.push(entry.clone());
@@ -191,6 +230,7 @@ impl Db {
             self.wal = None;
             return Err(e);
         }
+        self.interrupt_at(CrashPoint::AfterManifestWritten)?;
         let after = (|| -> Result<(WalWriter, SsTable)> {
             let table = SsTable::open(self.dir.join(&name))?;
             let new_wal = WalWriter::create(self.dir.join(wal_name(seq + 1)), self.policy)?;
@@ -209,6 +249,7 @@ impl Db {
             let _ = old.close();
         }
         let _ = fs::remove_file(&self.wal_path);
+        self.interrupt_at(CrashPoint::AfterOldFilesDeleted)?;
         self.wal = Some(new_wal);
         self.wal_seq = seq + 1;
         self.wal_path = self.dir.join(wal_name(seq + 1));
@@ -262,12 +303,14 @@ impl Db {
             listed.push(entry.clone());
             new_table = Some(entry);
         }
+        self.interrupt_at(CrashPoint::AfterSstWritten)?;
         if let Err(e) = write_manifest(&self.dir, &listed) {
             // Both the old and new table sets are needed until reopen.
             self.closed = true;
             self.wal = None;
             return Err(e);
         }
+        self.interrupt_at(CrashPoint::AfterManifestWritten)?;
         let opened = match &new_table {
             Some(entry) => match SsTable::open(self.dir.join(&entry.name)) {
                 Ok(t) => Some((entry.clone(), t)),
@@ -284,6 +327,7 @@ impl Db {
                 let _ = fs::remove_file(self.dir.join(&entry.name));
             }
         }
+        self.interrupt_at(CrashPoint::AfterOldFilesDeleted)?;
         self.tables.extend(opened);
         Ok(())
     }
