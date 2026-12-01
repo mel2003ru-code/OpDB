@@ -1,0 +1,157 @@
+//! Experimental in-memory B-tree backed by logical pages.
+//!
+//! Keys use lexicographic byte ordering. This module does not persist pages.
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BTreeError {
+    InvalidDegree,
+}
+
+#[derive(Debug, Default)]
+struct Node {
+    entries: Vec<(Vec<u8>, Vec<u8>)>,
+    children: Vec<usize>,
+}
+
+impl Node {
+    fn is_leaf(&self) -> bool {
+        self.children.is_empty()
+    }
+}
+
+/// A B-tree of byte keys and values stored in an append-only logical page arena.
+#[derive(Debug)]
+pub struct BTree {
+    nodes: Vec<Node>,
+    root: usize,
+    min_degree: usize,
+    max_keys: usize,
+    len: usize,
+}
+
+impl BTree {
+    /// Create an empty tree. The minimum degree must be at least two.
+    pub fn new(min_degree: usize) -> Result<Self, BTreeError> {
+        let max_keys = min_degree
+            .checked_mul(2)
+            .and_then(|n| n.checked_sub(1))
+            .filter(|_| min_degree >= 2)
+            .ok_or(BTreeError::InvalidDegree)?;
+        Ok(Self {
+            nodes: vec![Node::default()],
+            root: 0,
+            min_degree,
+            max_keys,
+            len: 0,
+        })
+    }
+
+    /// Number of distinct keys in the tree.
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    /// Whether the tree has no entries.
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// Find a value by its byte key.
+    pub fn get(&self, key: &[u8]) -> Option<&[u8]> {
+        let mut page = self.root;
+        loop {
+            let node = &self.nodes[page];
+            match node.entries.binary_search_by(|(candidate, _)| candidate.as_slice().cmp(key)) {
+                Ok(index) => return Some(node.entries[index].1.as_slice()),
+                Err(_index) if node.is_leaf() => return None,
+                Err(index) => page = node.children[index],
+            }
+        }
+    }
+
+    /// Insert a key or replace its value, returning the previous value if present.
+    pub fn insert(&mut self, key: Vec<u8>, value: Vec<u8>) -> Option<Vec<u8>> {
+        if self.nodes[self.root].entries.len() == self.max_keys {
+            let old_root = self.root;
+            self.root = self.nodes.len();
+            self.nodes.push(Node { entries: Vec::new(), children: vec![old_root] });
+            self.split_child(self.root, 0);
+        }
+        let root = self.root;
+        let old = self.insert_non_full(root, key, value);
+        if old.is_none() {
+            self.len += 1;
+        }
+        old
+    }
+
+    /// Return all key/value pairs in ascending key order.
+    pub fn entries(&self) -> Vec<(Vec<u8>, Vec<u8>)> {
+        let mut out = Vec::with_capacity(self.len);
+        self.collect_entries(self.root, &mut out);
+        out
+    }
+
+    fn split_child(&mut self, parent: usize, child_index: usize) {
+        let child_page = self.nodes[parent].children[child_index];
+        let (median, right) = {
+            let child = &mut self.nodes[child_page];
+            let right_entries = child.entries.split_off(self.min_degree);
+            let median = child.entries.pop().expect("full child has a median");
+            let right_children = if child.is_leaf() { Vec::new() } else { child.children.split_off(self.min_degree) };
+            (median, Node { entries: right_entries, children: right_children })
+        };
+        let right_page = self.nodes.len();
+        self.nodes.push(right);
+        let parent_node = &mut self.nodes[parent];
+        parent_node.entries.insert(child_index, median);
+        parent_node.children.insert(child_index + 1, right_page);
+    }
+
+    fn insert_non_full(&mut self, page: usize, key: Vec<u8>, value: Vec<u8>) -> Option<Vec<u8>> {
+        let search = self.nodes[page]
+            .entries
+            .binary_search_by(|(candidate, _)| candidate.as_slice().cmp(key.as_slice()));
+        match search {
+            Ok(index) => Some(std::mem::replace(&mut self.nodes[page].entries[index].1, value)),
+            Err(index) if self.nodes[page].is_leaf() => {
+                self.nodes[page].entries.insert(index, (key, value));
+                None
+            }
+            Err(index) => {
+                let child = self.nodes[page].children[index];
+                if self.nodes[child].entries.len() == self.max_keys {
+                    self.split_child(page, index);
+                    match key.as_slice().cmp(self.nodes[page].entries[index].0.as_slice()) {
+                        std::cmp::Ordering::Equal => {
+                            Some(std::mem::replace(&mut self.nodes[page].entries[index].1, value))
+                        }
+                        std::cmp::Ordering::Less => {
+                            let left = self.nodes[page].children[index];
+                            self.insert_non_full(left, key, value)
+                        }
+                        std::cmp::Ordering::Greater => {
+                            let right = self.nodes[page].children[index + 1];
+                            self.insert_non_full(right, key, value)
+                        }
+                    }
+                } else {
+                    self.insert_non_full(child, key, value)
+                }
+            }
+        }
+    }
+
+    fn collect_entries(&self, page: usize, out: &mut Vec<(Vec<u8>, Vec<u8>)>) {
+        let node = &self.nodes[page];
+        if node.is_leaf() {
+            out.extend(node.entries.iter().cloned());
+            return;
+        }
+        for (index, entry) in node.entries.iter().enumerate() {
+            self.collect_entries(node.children[index], out);
+            out.push(entry.clone());
+        }
+        self.collect_entries(*node.children.last().expect("internal node has a child"), out);
+    }
+}
