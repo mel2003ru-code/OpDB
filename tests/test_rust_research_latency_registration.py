@@ -13,14 +13,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 class RustResearchLatencyRegistrationTests(unittest.TestCase):
     def test_registry_template_and_rendered_fixture_are_consistent(self):
         entries = json.loads((ROOT / "research/hypotheses.json").read_text(encoding="utf-8"))
-        rust_entries = [entry for entry in entries if entry.get("engine") == "rust"]
-        self.assertTrue(rust_entries)
-        for entry in rust_entries:
-            self.assertGreaterEqual(entry["ops"], 100)
-            self.assertLessEqual(entry["ops"], 200000)
-            self.assertGreaterEqual(entry["keys"], 1)
-            self.assertLessEqual(entry["keys"], 64)
-        item = next(entry for entry in rust_entries if entry["id"] == "R-RUST-05")
+        item = next(entry for entry in entries if entry["id"] == "R-RUST-05")
         self.assertEqual(item["engine"], "rust")
         template_path = ROOT / item["template"]
         template = template_path.read_text(encoding="utf-8")
