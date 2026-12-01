@@ -7,7 +7,7 @@
   "prerelease_only": true,
   "production_deploy": false,
   "power_loss_qualified": false,
-  "enabled": false,
-  "owner_approved": false,
-  "approval_pr": 0
+  "enabled": true,
+  "owner_approved": true,
+  "approval_pr": 234
 }
