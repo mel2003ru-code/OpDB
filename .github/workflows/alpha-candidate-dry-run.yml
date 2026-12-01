@@ -118,7 +118,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     env:
-      CANDIDATE_SHA: ${{ github.event.inputs.candidate_sha || github.event.pull_request.head.sha }}
+      CANDIDATE_SHA: ${{ github.event.inputs.candidate_sha || github.event.pull_request.head.sha || github.sha }}
     steps:
       - name: Checkout verifier at exact candidate
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
