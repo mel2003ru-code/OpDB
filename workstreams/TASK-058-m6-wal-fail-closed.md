@@ -1,0 +1,4 @@
+# TASK-058 — M6 WAL fail-closed after uncertain I/O
+After an append or sync failure, neither WalWriter nor Db may accept more writes through the same handle. The memtable must remain unchanged, flush/compact/repair must require reopen, and the old WAL must not be discarded. Errors during encoding before disk access do not poison the writer. Closing a Db is final even when close returns a sync error.
+
+Acceptance: ordinary Python and Rust regression; synthetic partial append and complete append with injected sync failure; rejection of subsequent writes/flush/compact; independent expected values before and after reopen/repair; direct WalWriter length and replay check. Run additional separately authored verification on exact HEAD. No on-disk format changes or claims of power-loss safety; length framing and exclusive Db access remain separate issues.

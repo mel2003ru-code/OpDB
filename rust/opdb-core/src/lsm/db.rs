@@ -151,7 +151,17 @@ impl Db {
         if self.torn.is_some() {
             return Err(Error::TailNotRepaired);
         }
-        self.wal.as_mut().ok_or(Error::Closed)?.append_batch(ops)?;
+        let result = self.wal.as_mut().ok_or(Error::Closed)
+            .and_then(|wal| wal.append_batch(ops));
+        if let Err(e) = result {
+            if matches!(&e, Error::Io(_) | Error::Closed) {
+                // A failed append or sync may have changed disk state. Do not
+                // accept writes, flush or compact using a stale memtable.
+                self.closed = true;
+                self.wal = None;
+            }
+            return Err(e);
+        }
         self.mem.apply(ops);
         Ok(())
     }
@@ -341,11 +351,10 @@ impl Db {
     }
 
     pub fn close(&mut self) -> Result<()> {
-        if let Some(w) = self.wal.as_mut() {
+        self.closed = true;
+        if let Some(mut w) = self.wal.take() {
             w.close()?;
         }
-        self.wal = None;
-        self.closed = true;
         Ok(())
     }
 }
@@ -487,4 +496,109 @@ mod durability_regressions {
         assert_eq!(db.try_get(b"deleted").unwrap(), None);
     }
 
+}
+
+#[cfg(test)]
+mod wal_failure_regressions {
+    use super::*;
+    use super::super::wal::{inject_append_fault_once, AppendFault};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    struct Temp(PathBuf);
+    impl Temp {
+        fn new() -> Self {
+            let p = std::env::temp_dir().join(format!(
+                "opdb-wal-fault-{}-{}", std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)));
+            fs::create_dir(&p).unwrap();
+            Self(p)
+        }
+    }
+    impl Drop for Temp {
+        fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+    }
+
+    fn failure_then_recover(fault: AppendFault) {
+        let dir = Temp::new();
+        let mut db = Db::open(&dir.0, SyncPolicy::EveryBatch).unwrap();
+        db.put(b"ack", b"before").unwrap();
+        let offset = fs::metadata(dir.0.join("wal-00000001.log")).unwrap().len();
+        inject_append_fault_once(fault);
+        assert!(matches!(db.write_batch(&[
+            Op::Put(b"ack".to_vec(), b"uncertain".to_vec()),
+            Op::Put(b"new".to_vec(), b"same batch".to_vec()),
+        ]), Err(Error::Io(_))));
+        assert_eq!(db.try_get(b"ack").unwrap(), Some(b"before".to_vec()));
+        assert_eq!(db.try_get(b"new").unwrap(), None);
+        assert!(matches!(db.put(b"later", b"must reject"), Err(Error::Closed)));
+        assert!(matches!(db.flush(), Err(Error::Closed)));
+        assert!(matches!(db.compact(), Err(Error::Closed)));
+        assert!(matches!(db.repair(), Err(Error::Closed)));
+        drop(db);
+        let mut db = Db::open(&dir.0, SyncPolicy::EveryBatch).unwrap();
+        match fault {
+            AppendFault::PartialWrite => {
+                assert_eq!(db.torn_tail(), Some(offset));
+                assert_eq!(db.try_get(b"ack").unwrap(), Some(b"before".to_vec()));
+                assert_eq!(db.try_get(b"new").unwrap(), None);
+                assert!(matches!(db.put(b"later", b"blocked"), Err(Error::TailNotRepaired)));
+                db.repair().unwrap();
+            }
+            AppendFault::Sync => {
+                // The injection occurs after writing a complete record. An
+                // unacknowledged batch may survive, but never only half of it.
+                assert_eq!(db.torn_tail(), None);
+                assert_eq!(db.try_get(b"ack").unwrap(), Some(b"uncertain".to_vec()));
+                assert_eq!(db.try_get(b"new").unwrap(), Some(b"same batch".to_vec()));
+            }
+        }
+        assert_eq!(db.try_get(b"later").unwrap(), None);
+        db.put(b"later", b"recovered").unwrap();
+        db.close().unwrap();
+        drop(db);
+        let db = Db::open(&dir.0, SyncPolicy::EveryBatch).unwrap();
+        assert_eq!(db.try_get(b"later").unwrap(), Some(b"recovered".to_vec()));
+    }
+
+    #[test]
+    fn partial_append_poisoning_requires_reopen_and_repair() {
+        failure_then_recover(AppendFault::PartialWrite);
+    }
+
+    #[test]
+    fn uncertain_sync_poisoning_preserves_atomic_batch() {
+        failure_then_recover(AppendFault::Sync);
+    }
+
+    #[test]
+    fn direct_wal_writer_cannot_append_after_io_failure() {
+        for fault in [AppendFault::PartialWrite, AppendFault::Sync] {
+            let dir = Temp::new();
+            let path = dir.0.join("direct.log");
+            let mut wal = WalWriter::create(&path, SyncPolicy::EveryBatch).unwrap();
+            let ack = vec![Op::Put(b"a".to_vec(), b"ack".to_vec())];
+            wal.append_batch(&ack).unwrap();
+            let offset = wal.bytes_written();
+            inject_append_fault_once(fault);
+            assert!(matches!(wal.append_batch(&[Op::Delete(b"a".to_vec())]), Err(Error::Io(_))));
+            assert_eq!(wal.bytes_written(), offset);
+            let len = fs::metadata(&path).unwrap().len();
+            assert!(matches!(wal.append_batch(&ack), Err(Error::Closed)));
+            assert_eq!(fs::metadata(&path).unwrap().len(), len);
+            drop(wal);
+            let replay = read_wal(&path).unwrap();
+            assert_eq!(replay.batches.first(), Some(&ack));
+            match fault {
+                AppendFault::PartialWrite => {
+                    assert_eq!(replay.torn_tail, Some(offset));
+                    assert_eq!(replay.batches.len(), 1);
+                }
+                AppendFault::Sync => {
+                    assert_eq!(replay.torn_tail, None);
+                    assert_eq!(replay.batches.len(), 2);
+                    assert_eq!(replay.batches[1], vec![Op::Delete(b"a".to_vec())]);
+                }
+            }
+        }
+    }
 }
