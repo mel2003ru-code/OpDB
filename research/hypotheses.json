@@ -1,5 +1,14 @@
 [
   {
+    "id": "R-RUST-09",
+    "engine": "rust",
+    "title": "Rust B-tree secondary-index create, drop, rebuild and query updates match an independent oracle",
+    "template": "research/rust/r_rust_09.rs.tmpl",
+    "test_name": "research_r_rust_09",
+    "ops": 240,
+    "keys": 6
+  },
+  {
     "id": "R-RUST-08",
     "engine": "rust",
     "title": "Bounded B-tree index lookup and range maintenance costs versus linear scans",
