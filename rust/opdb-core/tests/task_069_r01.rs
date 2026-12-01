@@ -31,6 +31,6 @@ fn btree_public_api_exposes_required_insert_remove_and_scan() {
     let mut tree = BTree::new(2).unwrap();
     let mut model = BTreeMap::new();
     assert_eq!(tree.insert(vec![1], vec![2]), model.insert(vec![1], vec![2]));
-    assert_eq!(tree.remove(&[1]), model.remove(&[1]));
+    assert_eq!(tree.remove(&[1]), model.remove(&[1][..]));
     assert_eq!(tree.entries(), Vec::<(Vec<u8>, Vec<u8>)>::new());
 }
