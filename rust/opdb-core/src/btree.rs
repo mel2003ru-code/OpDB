@@ -92,6 +92,17 @@ impl BTree {
         out
     }
 
+    /// Return entries within inclusive optional byte-key bounds, in key order.
+    /// Subtrees that cannot intersect the requested interval are skipped.
+    pub fn range(&self, lower: Option<&[u8]>, upper: Option<&[u8]>) -> Vec<(Vec<u8>, Vec<u8>)> {
+        if matches!((lower, upper), (Some(low), Some(high)) if low > high) {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        self.collect_range(self.root, lower, upper, &mut out);
+        out
+    }
+
     fn split_child(&mut self, parent: usize, child_index: usize) {
         let child_page = self.nodes[parent].children[child_index];
         let (median, right) = {
@@ -153,5 +164,38 @@ impl BTree {
             out.push(entry.clone());
         }
         self.collect_entries(*node.children.last().expect("internal node has a child"), out);
+    }
+
+    fn collect_range(
+        &self,
+        page: usize,
+        lower: Option<&[u8]>,
+        upper: Option<&[u8]>,
+        out: &mut Vec<(Vec<u8>, Vec<u8>)>,
+    ) {
+        let node = &self.nodes[page];
+        for (index, entry) in node.entries.iter().enumerate() {
+            if !node.is_leaf() {
+                let previous_separator = index.checked_sub(1).map(|i| node.entries[i].0.as_slice());
+                let lower_is_before_next = lower.is_none_or(|bound| bound < entry.0.as_slice());
+                let upper_is_after_previous = upper.is_none_or(|bound| {
+                    previous_separator.is_none_or(|separator| bound > separator)
+                });
+                if lower_is_before_next && upper_is_after_previous {
+                    self.collect_range(node.children[index], lower, upper, out);
+                }
+            }
+            if lower.is_none_or(|bound| entry.0.as_slice() >= bound)
+                && upper.is_none_or(|bound| entry.0.as_slice() <= bound)
+            {
+                out.push(entry.clone());
+            }
+        }
+        if !node.is_leaf() {
+            let last_separator = &node.entries.last().expect("internal node has a separator").0;
+            if upper.is_none_or(|bound| bound > last_separator.as_slice()) {
+                self.collect_range(*node.children.last().expect("internal node has a child"), lower, upper, out);
+            }
+        }
     }
 }
