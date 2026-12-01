@@ -55,6 +55,7 @@ fn deterministic_shuffled_binary_keys_and_replacements_match_reference() {
         state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         keys.swap(i, state as usize % (i + 1));
     }
-    keys.extend(keys.iter().take(24).cloned());
+    let replacements: Vec<_> = keys.iter().take(24).cloned().collect();
+    keys.extend(replacements);
     exercise_trace(4, keys);
 }
