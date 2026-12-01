@@ -66,4 +66,5 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-065 M6 Rust B-tree bounded range scan](TASK-065-m6-btree-range.md) | M6 | DONE | #202 |
 | [TASK-066 Rust Core research adapter for ordered-key model](TASK-066-rust-research-transfer.md) | M6 | DONE | #203 |
 | [TASK-067 Rust B-tree point/range tail-latency probe](TASK-067-rust-btree-latency.md) | M6 | DONE | #204 |
-| [TASK-068 Rust B-tree key deletion](TASK-068-rust-btree-delete.md) | M6 | IN_PROGRESS | — |
+| [TASK-068 Rust B-tree key deletion](TASK-068-rust-btree-delete.md) | M6 | DONE | #206 |
+| [TASK-069 Rust R01 aggregate maintenance model](TASK-069-rust-r01-aggregate.md) | M6 | READY | — |
