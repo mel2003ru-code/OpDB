@@ -6,7 +6,7 @@ Status as of the Rust Core with the in-memory B-tree, LSM stage 1, and no query 
 | --- | --- | --- |
 | R01 repeated computation, CPU and throughput | PARTIAL | `R-RUST-06` measures a bounded test-only incremental tenant-sum model versus repeated B-tree scans through mutations; no native Lens or broad CPU/throughput study. |
 | R02 physical reads, bytes written and amplification | PARTIAL | `R-RUST-07` counts bounded WAL record and SSTable logical bytes through flush/compaction; no physical I/O counters or SSD amplification claim. |
-| R03 adaptive indexes and Lens | PARTIAL | `R-RUST-04` checks ordered B-tree point/range behavior against `BTreeMap`; no adaptive selection, Lens, cutover, or maintenance-cost study. |
+| R03 adaptive indexes and Lens | PARTIAL | `R-RUST-04` checks ordered B-tree point/range behavior against `BTreeMap`; `R-RUST-08` compares bounded B-tree point/range and update observations with linear scans; no adaptive selection, secondary index, Lens, or cutover. |
 | R04 RAM, cache and eviction | NOT_IMPLEMENTED | No page-cache or eviction policy/metrics in Rust Core. |
 | R05 changing workloads and Reflex | NOT_IMPLEMENTED | No Rust query optimizer, predictor, or Reflex control. |
 | R06 concurrent transactions | NOT_IMPLEMENTED | Rust LSM exclusive directory ownership is tested in TASK-060; no transaction/isolation/concurrency API. |
@@ -19,3 +19,4 @@ Status as of the Rust Core with the in-memory B-tree, LSM stage 1, and no query 
 
 
 R-RUST-07 adds partial R02 evidence from bounded Rust LSM logical-file accounting; physical device I/O and SQLite comparisons remain unsupported.
+R-RUST-08 adds bounded R03 evidence for primary-key lookup/range and update cost versus a vector scan. It reports one-run observations only; it does not implement adaptive selection, a secondary index, or a native Lens.
