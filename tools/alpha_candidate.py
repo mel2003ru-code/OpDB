@@ -15,7 +15,9 @@ SHA_RE = re.compile(r"[0-9a-f]{40}\Z")
 DIGEST_RE = re.compile(r"[0-9a-f]{64}\Z")
 MAX_BYTES = 100 * 1024 * 1024
 REQUIRED = {"source/LICENSE", "source/README.md",
-            "source/rust/opdb-core/Cargo.toml", "bin/lsm_bulk"}
+            "source/rust/opdb-core/Cargo.toml", "bin/lsm_bulk",
+            "bin/alpha_cli", "source/rust/opdb-core/examples/alpha_cli.rs",
+            "source/rust/opdb-core/src/alpha_cli.rs"}
 
 
 def digest(path):
@@ -57,7 +59,7 @@ def inspect_archive(path):
             parts = PurePosixPath(name).parts
             if (not member.isfile() or name in found or name.startswith("/") or
                     any(x in ("..", ".") for x in parts) or
-                    not (name.startswith("source/") or name == "bin/lsm_bulk") or
+                    not (name.startswith("source/") or name in ("bin/lsm_bulk", "bin/alpha_cli")) or
                     member.size > MAX_BYTES or member.mtime != 0 or
                     member.uid != 0 or member.gid != 0):
                 raise ValueError("unsafe archive structure")
@@ -76,14 +78,13 @@ def inspect_archive(path):
 def source_members(root):
     paths = [Path("LICENSE"), Path("README.md"),
              Path("rust/opdb-core/Cargo.toml"),
-             Path("rust/opdb-core/examples/lsm_bulk.rs")]
+             Path("rust/opdb-core/examples/lsm_bulk.rs"),
+             Path("rust/opdb-core/examples/alpha_cli.rs")]
     source_dir = root / "rust/opdb-core/src"
     if not source_dir.is_dir():
         raise ValueError("missing Rust source tree")
-    paths.extend(sorted(Path("rust/opdb-core/src").rglob("*.rs"),
-                        key=lambda p: p.as_posix())
-                 if False else sorted((p.relative_to(root) for p in source_dir.rglob("*.rs")),
-                                      key=lambda p: p.as_posix()))
+    paths.extend(sorted((p.relative_to(root) for p in source_dir.rglob("*.rs")),
+                        key=lambda p: p.as_posix()))
     if len(paths) < 5:
         raise ValueError("no Rust source files")
     members = []
@@ -100,6 +101,10 @@ def source_members(root):
     if binary.is_symlink() or not binary.is_file():
         raise ValueError("missing compiled Rust example")
     members.append(("bin/lsm_bulk", binary.read_bytes(), True))
+    alpha = root / "rust/opdb-core/target/release/examples/alpha_cli"
+    if alpha.is_symlink() or not alpha.is_file():
+        raise ValueError("missing compiled alpha CLI")
+    members.append(("bin/alpha_cli", alpha.read_bytes(), True))
     return members
 
 
@@ -127,6 +132,7 @@ def pack(root, output, sha):
         "size": archive.stat().st_size, "member_count": count,
         "rustc": subprocess.check_output(["rustc", "--version"], text=True).strip(),
         "kind": "DRY_RUN_ONLY", "publish_authorized": False,
+        "components": ["alpha_cli", "lsm_bulk"],
     }
     (output / "manifest.json").write_text(
         json.dumps(manifest, sort_keys=True, indent=2) + "\n", encoding="utf-8")
@@ -141,7 +147,8 @@ def verify(path, sha):
             record.get("candidate_sha") != sha or
             record.get("platform") != "linux-x86_64" or
             record.get("kind") != "DRY_RUN_ONLY" or
-            record.get("publish_authorized") is not False):
+            record.get("publish_authorized") is not False or
+            record.get("components") != ["alpha_cli", "lsm_bulk"]):
         raise ValueError("invalid or unpinned dry-run manifest")
     filename = "opdb-dryrun-" + sha[:12] + ".tar.gz"
     if (record.get("artifact") != filename or

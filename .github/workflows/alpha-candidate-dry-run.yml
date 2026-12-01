@@ -7,6 +7,8 @@ on:
       - ".github/workflows/alpha-candidate-dry-run.yml"
       - "tools/alpha_candidate.py"
       - "tests/test_alpha_candidate.py"
+      - "rust/opdb-core/examples/alpha_cli.rs"
+      - "rust/opdb-core/src/alpha_cli.rs"
       - "docs/release/**"
   workflow_dispatch:
     inputs:
@@ -68,6 +70,7 @@ jobs:
           python -m unittest discover -s tests -p 'test_*.py' -v
           (cd rust/opdb-core && cargo test --offline)
           (cd rust/opdb-core && cargo build --offline --release --example lsm_bulk)
+          (cd rust/opdb-core && cargo build --offline --release --example alpha_cli)
 
       - name: Build and verify internal candidate archive with SHA256
         shell: bash
@@ -97,3 +100,45 @@ jobs:
           path: alpha-out/
           retention-days: 7
           if-no-files-found: error
+
+  verify-downloaded-candidate:
+    needs: dry-run
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      CANDIDATE_SHA: ${{ github.event.inputs.candidate_sha || github.event.pull_request.head.sha }}
+    steps:
+      - name: Checkout verifier at exact candidate
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Pin Python 3.11
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.11"
+      - name: Download candidate from separate Actions job
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: opdb-alpha-dryrun-${{ github.run_id }}
+          path: downloaded
+      - name: Verify downloaded bytes and exercise CLI with reopen
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+          test "$(uname -s)" = Linux
+          test "$(uname -m)" = x86_64
+          python -m tools.alpha_candidate verify --manifest downloaded/manifest.json --sha "$CANDIDATE_SHA"
+          mkdir -p extracted
+          tar -xzf "downloaded/opdb-dryrun-${CANDIDATE_SHA:0:12}.tar.gz" -C extracted
+          cli=extracted/bin/alpha_cli
+          test -x "$cli"
+          "$cli" init extracted/test-db
+          "$cli" put extracted/test-db 616263 deadbeef
+          test "$("$cli" get extracted/test-db 616263)" = "VALUE deadbeef"
+          test "$("$cli" scan extracted/test-db 61)" = "$(printf 'ENTRY 616263 deadbeef\nEND')"
+          "$cli" delete extracted/test-db 616263
+          test "$("$cli" get extracted/test-db 616263)" = "NOT_FOUND"
+          echo "DOWNLOADED_CLI_REOPEN_PASS"

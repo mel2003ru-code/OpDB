@@ -25,6 +25,9 @@ class DryRunArtifactTests(unittest.TestCase):
             ("source/rust/opdb-core/Cargo.toml", b"[package]\n", False),
             ("source/rust/opdb-core/src/lib.rs", b"pub fn foo() {}", False),
             ("bin/lsm_bulk", b"\x7fELFmock", True),
+            ("bin/alpha_cli", b"\x7fELFcli", True),
+            ("source/rust/opdb-core/examples/alpha_cli.rs", b"fn main() {}", False),
+            ("source/rust/opdb-core/src/alpha_cli.rs", b"pub fn run() {}", False),
         ]
 
     def stage(self):
@@ -32,8 +35,9 @@ class DryRunArtifactTests(unittest.TestCase):
         record = {"schema": 1, "candidate_sha": SHA, "platform": "linux-x86_64",
                   "artifact": self.path.name,
                   "sha256": hashlib.sha256(self.path.read_bytes()).hexdigest(),
-                  "size": self.path.stat().st_size, "member_count": 5,
-                  "kind": "DRY_RUN_ONLY", "publish_authorized": False}
+                  "size": self.path.stat().st_size, "member_count": 8,
+                  "kind": "DRY_RUN_ONLY", "publish_authorized": False,
+                  "components": ["alpha_cli", "lsm_bulk"]}
         self.manifest.write_text(json.dumps(record), encoding="utf-8")
         return record
 
@@ -87,6 +91,21 @@ class DryRunArtifactTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             write_archive(self.path, [("bin/lsm_bulk", b"a", True),
                                       ("bin/lsm_bulk", b"b", True)])
+
+    def test_missing_alpha_cli_and_source_are_rejected(self):
+        for name in ("bin/alpha_cli", "source/rust/opdb-core/examples/alpha_cli.rs",
+                     "source/rust/opdb-core/src/alpha_cli.rs"):
+            with self.subTest(name=name):
+                write_archive(self.path, [m for m in self.members if m[0] != name])
+                with self.assertRaises(ValueError):
+                    inspect_archive(self.path)
+
+    def test_manifest_missing_component_blocks(self):
+        record = self.stage()
+        record["components"] = ["lsm_bulk"]
+        self.manifest.write_text(json.dumps(record), encoding="utf-8")
+        with self.assertRaises(ValueError):
+            verify(self.manifest, SHA)
 
     def test_tar_symlink_and_duplicate_entries_block(self):
         with tarfile.open(self.path, mode="w:gz") as tar:
