@@ -53,3 +53,5 @@ Add an entry to `hypotheses.json` (id `R-<AREA>-NN`, `engine`, `template` under 
 ## Rust Core mapping for R01–R10
 
 `R-RUST-04` is the first runnable Rust Core adapter. It checks the in-memory B-tree's insert/replace, point-read and bounded-range behavior against an independent `BTreeMap` and maps narrowly to R03 and R10. The full capability map, including unsupported Rust topics, is in [RUST_RESEARCH_MAP.md](RUST_RESEARCH_MAP.md). Existing Python/SQLite probes are retained as a separate engine result; an unsupported Rust capability is `NOT_IMPLEMENTED`, never a Rust `PASS`.
+
+- R-RUST-07: bounded Rust LSM logical WAL/SSTable byte accounting through updates, flush and compaction; this is not physical I/O. See TASK-070.
