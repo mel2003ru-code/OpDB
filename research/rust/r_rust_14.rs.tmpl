@@ -13,13 +13,13 @@ fn research_r_rust_14() {
     for &(id, value) in &rows {
         index.insert(id.to_be_bytes().to_vec(), value.to_be_bytes().to_vec());
     }
-    // Query count, scan cost, index cost, confidence %, validity, expected route.
-    let cases = [(200,40,3,98,true,true),(20,40,3,98,true,false),
-        (200,40,3,20,true,false),(200,40,3,98,false,false),(200,5,5,100,true,false)];
+    // Query count, scan cost, index cost, confidence %, validity, full cost, expected route.
+    let cases = [(200,40,3,98,true,1310,true),(20,40,3,98,true,1310,false),
+        (200,40,3,20,true,1310,false),(200,40,3,98,false,1310,false),(200,5,5,100,true,0,false)];
     let mut accepted = 0;
     for step in 0..OPS {
-        let (queries,scan,lookup,confidence,valid,expected) = cases[step % cases.len()];
-        let allowed = valid && confidence >= 90 && queries * (scan - lookup) > 1200 + 60 + 50;
+        let (queries,scan,lookup,confidence,valid,full_cost,expected) = cases[step % cases.len()];
+        let allowed = valid && confidence >= 90 && queries * (scan - lookup) > full_cost;
         assert_eq!(allowed, expected ^ (step == 0 && INJECT_MODEL_FAULT));
         let id = (SEED.wrapping_add(step as u64)) % KEYS as u64;
         let oracle = rows.iter().find(|row| row.0 == id).unwrap().1;
