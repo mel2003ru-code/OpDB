@@ -37,6 +37,23 @@ fn encode_record(ops: &[Op]) -> Result<Vec<u8>> {
     Ok(rec)
 }
 
+#[cfg(test)]
+#[derive(Clone, Copy)]
+pub(super) enum AppendFault {
+    PartialWrite,
+    Sync,
+}
+
+#[cfg(test)]
+std::thread_local! {
+    static APPEND_FAULT: std::cell::Cell<Option<AppendFault>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+pub(super) fn inject_append_fault_once(fault: AppendFault) {
+    APPEND_FAULT.with(|slot| slot.set(Some(fault)));
+}
+
 pub struct WalWriter {
     file: Option<File>,
     policy: SyncPolicy,
@@ -66,18 +83,41 @@ impl WalWriter {
     }
 
     /// Appends ONE record holding the whole batch; with `EveryBatch` it is synced before returning.
+    /// After an uncertain I/O result, this writer cannot accept any more records.
+    /// Encoding errors before touching the file do not poison the writer.
     pub fn append_batch(&mut self, ops: &[Op]) -> Result<()> {
-        let rec = encode_record(ops)?;
-        let file = self.file.as_mut().ok_or(Error::Closed)?;
-        file.write_all(&rec)?;
-        if self.policy == SyncPolicy::EveryBatch {
-            file.sync_data()?;
+        if self.file.is_none() {
+            return Err(Error::Closed);
         }
+        let rec = encode_record(ops)?;
+        let result = (|| -> Result<()> {
+            let file = self.file.as_mut().ok_or(Error::Closed)?;
+            #[cfg(test)]
+            let fault = APPEND_FAULT.with(|slot| slot.take());
+            #[cfg(test)]
+            if matches!(fault, Some(AppendFault::PartialWrite)) {
+                file.write_all(&rec[..5])?;
+                return Err(std::io::Error::other("injected partial WAL write").into());
+            }
+            file.write_all(&rec)?;
+            if self.policy == SyncPolicy::EveryBatch {
+                #[cfg(test)]
+                if matches!(fault, Some(AppendFault::Sync)) {
+                    return Err(std::io::Error::other("injected WAL sync failure").into());
+                }
+                file.sync_data()?;
+            }
+            Ok(())
+        })();
+        if result.is_err() {
+            self.file = None;
+        }
+        result?;
         self.written += rec.len() as u64;
         Ok(())
     }
 
-    /// File length including the header.
+    /// End of the last successful append, including the header. On I/O failure the file may extend beyond this point.
     pub fn bytes_written(&self) -> u64 {
         self.written
     }
