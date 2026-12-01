@@ -16,6 +16,7 @@ fn rust_r02_accounts_bounded_logical_writes_against_independent_model() {
     assert_eq!(report.oracle_checks, 7);
     assert_eq!(report.submitted_key_value_bytes, 26_280);
     assert_eq!(report.logical_write_bytes, report.wal_record_bytes + report.first_flush_sst_bytes + report.second_flush_sst_bytes + report.compaction_output_sst_bytes);
+    assert_eq!(report.write_amplification_x100, report.logical_write_bytes.saturating_mul(100) / report.submitted_key_value_bytes);
     assert!(report.submitted_key_value_bytes > 0);
     assert!(report.wal_record_bytes > 0);
     assert!(report.first_flush_sst_bytes > 0);
