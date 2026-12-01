@@ -13,7 +13,7 @@ fn btree_research_matches_oracle_for_generated_operations() {
 #[test]
 fn btree_research_rejects_deliberately_wrong_reference_state() {
     let error = btree_model::run(0xBADC0DE, 100, 17, true).unwrap_err();
-    assert!(error.contains("R-RUST-04 model mismatch"), "wrong failure: {error}");
+    assert!(error.message.contains("R-RUST-04 model mismatch"), "wrong failure: {error:?}");
 }
 
 #[test]
