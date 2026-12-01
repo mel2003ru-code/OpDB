@@ -19,9 +19,18 @@ The first workloads are the existing `point_read` and `range_scan` workloads in 
 
 Every behavior is compared to an independently updated `std::collections::BTreeMap<Vec<u8>, Vec<u8>>`. Tests cover ascending, descending, shuffled, and duplicate-key insertion; empty and binary keys/values; root and multi-level splits at small degrees; lookup for present and absent keys; and full order. Range tests cover inclusive edges, absent bounds, reversed bounds, and keys around separators. Deterministic generated traces use fixed published seeds. The oracle is updated from input operations, never from B-tree output.
 
-## Persistence boundary
+## Persistence decision: owner-approved 2026-12-01
 
-This document defines only the in-memory logical page model. It does not choose file magic, page encoding, checksums, WAL, manifest, recovery, or compatibility policy. Those are an owner decision under the repository's M6 rules. No files are created on disk by the initial B-tree implementation, and no existing LSM/WAL files are read or changed.
+The owner authorizes a separate **experimental** persistent Rust B-tree v0. This supersedes the earlier undecided persistence boundary; in-memory B-tree, LSM and Lens remain unchanged. The on-disk format has **no cross-version compatibility promise**. Never reuse or reinterpret LSM/Lens files.
+
+- Pages are fixed at **4096 bytes**, use **little-endian** integer fields, explicit format versions and a **CRC32 per page**. TASK-077 establishes the initial page encoding and validates decoded structure. Its codec is not yet a durable B-tree and does not publish roots.
+- New pages are **copy-on-write**. Published pages are immutable; physical storage and page IDs come in TASK-078.
+- Root publication is by a separate **versioned manifest** holding generation, root page ID and checksum. TASK-079 must write new pages, synchronize data, write and synchronize a temporary manifest, atomically rename it, and synchronize the containing directory, in that order. Never acknowledge an EveryBatch write before this sequence finishes. An ambiguous I/O failure poisons the writer and requires close/recovery; no optimistic retry or success claim.
+- TASK-080 reopens and validates all reachable pages, generation and root references; damaged committed data is an error, never silently replaced with an empty database. Unpublished orphan pages may be ignored only when provably unreachable. Test corruption and process termination at commit boundaries.
+- TASK-081 integrates immutable page rebuilding and atomic operations into the existing logical B-tree semantics. Single owner/writer only; **no WAL**, MVCC, concurrent snapshots or SQL in v0. No in-place edits of published pages.
+- TASK-082 runs reproducible independently verified SQLite comparison on the same host/workloads and records actual results. No speed claim before then.
+
+**Portability:** atomic rename and directory synchronization must be verified for supported filesystems before claiming the EveryBatch crash contract. Unsupported or uncertain platforms must fail closed rather than report durable success. TASK-077 alone makes no crash-durability claim.
 
 ## Staged implementation
 
@@ -30,6 +39,11 @@ This document defines only the in-memory logical page model. It does not choose 
 | TASK-064 | In-memory page arena, split, insert, lookup, length, ordered traversal | Differential model tests; forced multi-level splits; no dependency changes |
 | TASK-065 | Inclusive bounded range iterator | Differential range tests over generated and boundary cases |
 | TASK-066 | R01–R10 Rust research adapters against the implemented Rust Core | Each adapter names its actual feature and independent oracle; unsupported SQL/index/transaction behaviors remain `NOT_IMPLEMENTED`; positive and fault-injection negative controls |
-| Follow-up (owner decision) | Durable B-tree pages and recovery | Do not start until the owner selects the file format and crash/durability contract |
+| TASK-077 | Validated 4096-byte disk page codec | Independent model, CRC corruption and real-file roundtrip |
+| TASK-078 | Append-only COW disk page storage | Read/reopen and damaged/truncated page tests |
+| TASK-079 | Versioned root manifest and EveryBatch publication | Exact sync ordering, failure injection, fail-closed |
+| TASK-080 | Reachable-page recovery | Crash/kill and corrupt-root/page tests |
+| TASK-081 | Integrate B-tree get/put/delete with persistent root | Differential traces and restart tests |
+| TASK-082 | Compare to SQLite on repeatable point/range workloads | Raw samples, matching durability and machine metadata |
 
 Each implementation task stays within the repository's PR size limit and uses its own exact-head tests. The B-tree remains experimental; the measured LSM remains the only published Rust storage comparison until a separate read benchmark is executed.
