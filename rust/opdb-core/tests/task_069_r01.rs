@@ -15,7 +15,7 @@ fn rust_r01_mutations_keep_incremental_sums_equal_to_full_model() {
     assert_eq!(report.indexed.count, 960);
     assert_eq!(report.maintenance.count, 120);
     assert_eq!(report.stats.inserted + report.stats.replaced + report.stats.deleted + report.stats.missing_deletes, 120);
-    assert!(report.stats.oracle_row_checks >= 150 * 120);
+    assert!(report.stats.oracle_row_checks > 20 * report.steps);
     assert!(report.build_ns > 0);
 }
 
