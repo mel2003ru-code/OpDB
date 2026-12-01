@@ -9,6 +9,8 @@ on:
       - "tests/test_alpha_candidate.py"
       - "rust/opdb-core/examples/alpha_cli.rs"
       - "rust/opdb-core/src/alpha_cli.rs"
+      - "rust/opdb-core/examples/alpha_kill_worker.rs"
+      - "tools/alpha_candidate_qualify.py"
       - "docs/release/**"
   workflow_dispatch:
     inputs:
@@ -71,6 +73,7 @@ jobs:
           (cd rust/opdb-core && cargo test --offline)
           (cd rust/opdb-core && cargo build --offline --release --example lsm_bulk)
           (cd rust/opdb-core && cargo build --offline --release --example alpha_cli)
+          (cd rust/opdb-core && cargo build --offline --release --example alpha_kill_worker)
 
       - name: Build and verify internal candidate archive with SHA256
         shell: bash
@@ -104,7 +107,7 @@ jobs:
   verify-downloaded-candidate:
     needs: dry-run
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 8
     env:
       CANDIDATE_SHA: ${{ github.event.inputs.candidate_sha || github.event.pull_request.head.sha }}
     steps:
@@ -142,3 +145,16 @@ jobs:
           "$cli" delete extracted/test-db 616263
           test "$("$cli" get extracted/test-db 616263)" = "NOT_FOUND"
           echo "DOWNLOADED_CLI_REOPEN_PASS"
+          python -m tools.alpha_candidate_qualify \
+            --cli extracted/bin/alpha_cli \
+            --worker extracted/bin/alpha_kill_worker \
+            --scratch extracted/qualification \
+            --sha "$CANDIDATE_SHA" | tee downloaded/qualification.json
+          echo "ALPHA_CANDIDATE_FAILURE_PROBES_PASS"
+      - name: Save independent failure-probe evidence in Actions only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: opdb-alpha-qualification-${{ github.run_id }}
+          path: downloaded/qualification.json
+          retention-days: 7
+          if-no-files-found: error

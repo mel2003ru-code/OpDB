@@ -26,6 +26,8 @@ class DryRunArtifactTests(unittest.TestCase):
             ("source/rust/opdb-core/src/lib.rs", b"pub fn foo() {}", False),
             ("bin/lsm_bulk", b"\x7fELFmock", True),
             ("bin/alpha_cli", b"\x7fELFcli", True),
+            ("bin/alpha_kill_worker", b"\x7fELFworker", True),
+            ("source/rust/opdb-core/examples/alpha_kill_worker.rs", b"fn main() {}", False),
             ("source/rust/opdb-core/examples/alpha_cli.rs", b"fn main() {}", False),
             ("source/rust/opdb-core/src/alpha_cli.rs", b"pub fn run() {}", False),
         ]
@@ -35,9 +37,9 @@ class DryRunArtifactTests(unittest.TestCase):
         record = {"schema": 1, "candidate_sha": SHA, "platform": "linux-x86_64",
                   "artifact": self.path.name,
                   "sha256": hashlib.sha256(self.path.read_bytes()).hexdigest(),
-                  "size": self.path.stat().st_size, "member_count": 8,
+                  "size": self.path.stat().st_size, "member_count": 10,
                   "kind": "DRY_RUN_ONLY", "publish_authorized": False,
-                  "components": ["alpha_cli", "lsm_bulk"]}
+                  "components": ["alpha_cli", "alpha_kill_worker", "lsm_bulk"]}
         self.manifest.write_text(json.dumps(record), encoding="utf-8")
         return record
 
@@ -93,7 +95,9 @@ class DryRunArtifactTests(unittest.TestCase):
                                       ("bin/lsm_bulk", b"b", True)])
 
     def test_missing_alpha_cli_and_source_are_rejected(self):
-        for name in ("bin/alpha_cli", "source/rust/opdb-core/examples/alpha_cli.rs",
+        for name in ("bin/alpha_cli", "bin/alpha_kill_worker",
+                     "source/rust/opdb-core/examples/alpha_kill_worker.rs",
+                     "source/rust/opdb-core/examples/alpha_cli.rs",
                      "source/rust/opdb-core/src/alpha_cli.rs"):
             with self.subTest(name=name):
                 write_archive(self.path, [m for m in self.members if m[0] != name])
