@@ -1,8 +1,10 @@
 //! LSM write-ahead log (L03 writer, L04 reader). EXPERIMENTAL format.
 //!
-//! Header: 8 bytes magic `OPDBWAL\0`, u32 LE version 0 (12 bytes).
+//! Header: 8 bytes magic `OPDBWAL\0`, u32 LE version 1 (12 bytes).
 //! Record: kind u8 (3 = batch), key length u32 (always 0), value length u32 (N),
-//! value = `encode_ops(ops)`, crc32 u32 over everything before it in the record.
+//! header CRC-32 u32 over the first 9 bytes, value = `encode_ops(ops)`,
+//! record CRC-32 u32 over the header, header CRC and value.
+//! Legacy v0 is refused without repair, append or migration.
 //! One batch is ONE record, so the framing and the checksum protect it as a unit.
 
 use super::SyncPolicy;
@@ -12,16 +14,22 @@ use std::io::Write;
 use std::path::Path;
 
 pub const WAL_MAGIC: &[u8; 8] = b"OPDBWAL\0";
-pub const WAL_VERSION: u32 = 0;
+pub const WAL_VERSION: u32 = 1;
 pub const WAL_HEADER_LEN: u64 = 12;
 const KIND_BATCH: u8 = 3;
-const RECORD_HEAD: usize = 9;
+const FRAME_HEAD: usize = 9;
+const RECORD_HEAD: usize = FRAME_HEAD + 4;
 
 fn header_bytes() -> Vec<u8> {
     let mut h = Vec::with_capacity(WAL_HEADER_LEN as usize);
     h.extend_from_slice(WAL_MAGIC);
     h.extend_from_slice(&WAL_VERSION.to_le_bytes());
     h
+}
+
+/// Only a strict prefix of the current file header can be a new, empty interrupted file.
+pub(super) fn incomplete_file_header(bytes: &[u8]) -> bool {
+    bytes.len() < WAL_HEADER_LEN as usize && header_bytes().starts_with(bytes)
 }
 
 fn encode_record(ops: &[Op]) -> Result<Vec<u8>> {
@@ -31,6 +39,8 @@ fn encode_record(ops: &[Op]) -> Result<Vec<u8>> {
     rec.push(KIND_BATCH);
     rec.extend_from_slice(&0u32.to_le_bytes());
     rec.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+    let header_crc = crc32(&rec);
+    rec.extend_from_slice(&header_crc.to_le_bytes());
     rec.extend_from_slice(&payload);
     let crc = crc32(&rec);
     rec.extend_from_slice(&crc.to_le_bytes());
@@ -156,8 +166,24 @@ pub fn read_wal(path: impl AsRef<Path>) -> Result<WalReplay> {
     let mut offset = WAL_HEADER_LEN as usize;
     while offset < bytes.len() {
         let rest = &bytes[offset..];
+        let corrupt = || Error::Corrupt { offset: offset as u64 };
+        // Even incomplete headers must agree with the fixed kind and zero key length.
+        if rest[0] != KIND_BATCH || rest[1..rest.len().min(5)].iter().any(|&b| b != 0) {
+            return Err(corrupt());
+        }
         if rest.len() < RECORD_HEAD {
+            // If part of the header CRC was written, validate that prefix as well.
+            if rest.len() > FRAME_HEAD {
+                let expected = crc32(&rest[..FRAME_HEAD]).to_le_bytes();
+                if !expected.starts_with(&rest[FRAME_HEAD..]) {
+                    return Err(corrupt());
+                }
+            }
             return Ok(WalReplay { batches, valid_end: offset as u64, torn_tail: Some(offset as u64) });
+        }
+        let stored_header = u32::from_le_bytes(rest[FRAME_HEAD..RECORD_HEAD].try_into().unwrap());
+        if crc32(&rest[..FRAME_HEAD]) != stored_header {
+            return Err(corrupt());
         }
         let kind = rest[0];
         let klen = u32::from_le_bytes(rest[1..5].try_into().unwrap()) as usize;
@@ -166,19 +192,18 @@ pub fn read_wal(path: impl AsRef<Path>) -> Result<WalReplay> {
             .checked_add(klen)
             .and_then(|n| n.checked_add(vlen))
             .and_then(|n| n.checked_add(4))
-            .unwrap_or(usize::MAX);
+            .ok_or_else(corrupt)?;
         if total > rest.len() {
             return Ok(WalReplay { batches, valid_end: offset as u64, torn_tail: Some(offset as u64) });
         }
         let body = &rest[..total - 4];
         let stored = u32::from_le_bytes(rest[total - 4..total].try_into().unwrap());
-        let corrupt = Error::Corrupt { offset: offset as u64 };
         if crc32(body) != stored || kind != KIND_BATCH || klen != 0 {
-            return Err(corrupt);
+            return Err(corrupt());
         }
         match decode_ops(&body[RECORD_HEAD..]) {
             Some(ops) => batches.push(ops),
-            None => return Err(corrupt),
+            None => return Err(corrupt()),
         }
         offset += total;
     }
