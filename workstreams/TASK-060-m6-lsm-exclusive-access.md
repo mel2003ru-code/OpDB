@@ -1,0 +1,5 @@
+# TASK-060 — M6 exclusive database directory ownership
+
+Lock before reading manifest, replaying WAL, or deleting any orphan; a second cooperating Db in this or another process returns Busy without changing files. Hold across flush, compaction, repair and poisoned operations; release after close (including failed sync) or drop. On Unix lock the directory inode using std File::try_lock. Windows uses a persistent sibling lock derived from canonical path; no data format change. A directory cannot be moved, deleted or replaced while open; noncooperating file writers and network filesystems are outside the contract. Windows behavior is not established by Linux CI.
+
+Acceptance: ordinary Python and Rust regression; second handle across flush/compaction, second process, Unix alias, exact disk snapshots on refusal, failed-open release, recovery against independent literal values, separate review probe. No changes to existing test files. No claim of multiwriter concurrency or production readiness.
