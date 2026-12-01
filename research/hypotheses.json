@@ -1,5 +1,14 @@
 [
   {
+    "id": "R-RUST-08",
+    "engine": "rust",
+    "title": "Bounded B-tree index lookup and range maintenance costs versus linear scans",
+    "template": "research/rust/r_rust_08.rs.tmpl",
+    "test_name": "research_r_rust_08",
+    "ops": 512,
+    "keys": 31
+  },
+  {
     "id": "R-RUST-07",
     "engine": "rust",
     "title": "Bounded logical WAL and SSTable write-byte accounting through deterministic updates and compaction",
