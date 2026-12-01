@@ -76,6 +76,7 @@ def main(argv=None):
     ap.add_argument("--batch", type=int, default=1000)
     ap.add_argument("--output", required=True, type=Path)
     args = ap.parse_args(argv)
+    exact_command = list(sys.argv) if argv is None else ["python", "-m", "experiments.bench.lsm_compare", *argv]
     sizes = [int(x) for x in args.sizes.split(",")]
     widths = [int(x) for x in args.value_bytes.split(",")]
     if not (1 <= args.runs <= 100 and 1 <= args.batch <= 100000):
@@ -94,7 +95,7 @@ def main(argv=None):
     if not target.is_absolute():
         target = CRATE / target
     binary = (target / "release" / ("examples/lsm_bulk" + suffix)).resolve()
-    report = {"schema": 1, "commit": sha, "command": sys.argv,
+    report = {"schema": 1, "commit": sha, "command": exact_command,
               "machine": timing.machine_info(), "rustc": command("rustc", "--version"),
               "seed": args.seed, "runs_per_cell": args.runs,
               "protocol_run_count_met": args.runs >= 15 and args.batch == 1000,
@@ -145,6 +146,8 @@ def main(argv=None):
     except (AttributeError, OSError):
         pass
     report["complete"] = True
+    report["protocol_location_met"] = False  # VPS1 requires an externally recorded, throttled run; do not infer it.
+    report["scope"] = "bulk_insert only; other workloads not measured"
     args.output.parent.mkdir(parents=True, exist_ok=True)
     tmp = args.output.with_name(args.output.name + ".tmp")
     with tmp.open("x", encoding="utf-8") as f:
