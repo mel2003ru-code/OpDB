@@ -49,3 +49,77 @@ jobs:
           set -euo pipefail
           cp qualification/qualification.json candidate/qualification.json
           python -m tools.alpha_release_decision --sha "$CANDIDATE_SHA" --run-id "$RUN_ID" --downloaded candidate
+
+  publish-alpha:
+    needs: release-readiness
+    if: github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: write
+      actions: read
+    outputs:
+      tag: ${{ steps.publication.outputs.tag }}
+    env:
+      CANDIDATE_SHA: ${{ github.event.workflow_run.head_sha }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - name: Checkout pinned source with no credentials
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - name: Pin Python 3.11
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.11"
+      - name: Download exact-run candidate
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+          name: opdb-alpha-dryrun-${{ github.event.workflow_run.id }}
+          path: candidate
+      - name: Download exact-run failure qualifications
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+          name: opdb-alpha-qualification-${{ github.event.workflow_run.id }}
+          path: qualification
+      - name: Live recheck, immutable draft/asset verification, prerelease only
+        id: publication
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp qualification/qualification.json candidate/qualification.json
+          python -m tools.alpha_release_publish --sha "$CANDIDATE_SHA" --run-id "$RUN_ID" --downloaded candidate
+
+  audit-public-download:
+    needs: publish-alpha
+    if: needs.publish-alpha.outputs.tag != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    env:
+      CANDIDATE_SHA: ${{ github.event.workflow_run.head_sha }}
+      GITHUB_TOKEN: ${{ github.token }}
+      PUBLISHED_TAG: ${{ needs.publish-alpha.outputs.tag }}
+    steps:
+      - name: Checkout independently verified source commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - name: Pin Python 3.11
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.11"
+      - name: Download actual public release assets and verify CLI after install
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+          python -m tools.alpha_release_audit --tag "$PUBLISHED_TAG" --sha "$CANDIDATE_SHA"
