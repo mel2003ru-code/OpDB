@@ -428,6 +428,47 @@ impl Db {
         Ok(merged.into_iter().filter_map(|(k, v)| v.map(|v| (k, v))).collect())
     }
 
+    /// Merge lazy block cursors and the memtable; stop at limit live keys.
+    /// A tombstone from the newest source suppresses all older versions.
+    pub fn scan_limit(&self, prefix: &[u8], limit: usize) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
+        if limit == 0 { return Ok(Vec::new()); }
+        let mut sources: Vec<_> = self.tables.iter()
+            .map(|(_, table)| table.prefix_cursor(prefix)).collect();
+        let mut mem = self.mem.iter().skip_while(|(k, _)| *k < prefix)
+            .take_while(|(k, _)| k.starts_with(prefix)).peekable();
+        let mut out = Vec::new();
+        loop {
+            let key = sources.iter().filter_map(|source| source.lower_bound())
+                .chain(mem.peek().map(|(k, _)| *k))
+                .min().map(|k| k.to_vec());
+            let Some(key) = key else { break; };
+            let mut prepared = false;
+            for source in &mut sources {
+                if source.lower_bound() == Some(key.as_slice()) && !source.has_entry() {
+                    source.prepare_one_block()?;
+                    prepared = true;
+                }
+            }
+            if prepared {
+                continue;
+            }
+            let mut value = None;
+            for source in &mut sources {
+                if source.lower_bound() == Some(key.as_slice()) {
+                    value = source.pop_entry().expect("prepared cursor").1;
+                }
+            }
+            if mem.peek().is_some_and(|(k, _)| *k == key.as_slice()) {
+                value = mem.next().unwrap().1.map(|v| v.to_vec());
+            }
+            if let Some(value) = value {
+                out.push((key, value));
+                if out.len() == limit { break; }
+            }
+        }
+        Ok(out)
+    }
+
     /// Live memtable entries whose key starts with `prefix` (the tables are NOT consulted: use `scan_all`).
     pub fn scan(&self, prefix: &[u8]) -> Vec<(Vec<u8>, Vec<u8>)> {
         self.mem
