@@ -18,6 +18,15 @@
     "keys": 16
   },
   {
+    "id": "R-RUST-04",
+    "engine": "rust",
+    "title": "The in-memory Rust B-tree matches an independent model for inserts, replacements, point reads and inclusive ranges",
+    "template": "research/rust/r_rust_04.rs.tmpl",
+    "test_name": "research_r_rust_04",
+    "ops": 500,
+    "keys": 31
+  },
+  {
     "id": "R-PY-01",
     "engine": "python",
     "title": "The Python numeric Lens equals an independent SQLite/dict oracle on random batches",

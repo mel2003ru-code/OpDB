@@ -22,6 +22,12 @@ fn hypothesis_is_registered_with_exact_template_placeholders() {
     let template = include_str!("../../../research/rust/r_rust_04.rs.tmpl");
     assert!(registry.contains("R-RUST-04"));
     assert!(registry.contains("r_rust_04.rs.tmpl"));
+    let rendered = template
+        .replace("__SEED__", "719")
+        .replace("__OPS__", "120")
+        .replace("__KEYS__", "31")
+        .replace("__SHA__", "0000000000000000000000000000000000000000");
+    assert_eq!(rendered, include_str!("research_r_rust_04.rs"));
     for placeholder in ["__SEED__", "__OPS__", "__KEYS__", "__SHA__"] {
         assert_eq!(template.matches(placeholder).count(), 1, "{placeholder}");
     }
