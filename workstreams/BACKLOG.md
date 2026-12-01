@@ -72,4 +72,4 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-071 Rust R03 primary-index cost probe](TASK-071-rust-r03-index-cost.md) | M6 | DONE | #213 |
 | [TASK-072 Rust R03 dynamic index lifecycle probe](TASK-072-rust-r03-index-lifecycle.md) | M6 | DONE | #215 |
 | [TASK-073 Rust R04 FIFO/LRU lookup-trace probe](TASK-073-rust-r04-cache-probe.md) | M6 | DONE | #217 |
-| [TASK-074 Rust R05 synthetic prediction admission probe](TASK-074-rust-r05-prediction-probe.md) | M6 | IN_PROGRESS | — |
+| [TASK-074 Rust R05 synthetic prediction admission probe](TASK-074-rust-r05-prediction-probe.md) | M6 | DONE | #219 |
