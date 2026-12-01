@@ -28,7 +28,7 @@ fn expected(model:&Model,prefix:&[u8])->Vec<(Vec<u8>,Vec<u8>)> {
 struct Stats {done:u64,batches:u64,flushes:u64,compactions:u64,reopens:u64,interruptions:u64}
 fn run(stats:&mut Stats) {
     assert!(KEYS>0 && OPS>0);
-    let p=std::env::temp_dir().join(format!("opdb-r03-template-{}-{SEED}",std::process::id()));
+    let p=std::env::temp_dir().join(format!("opdb-r03-template-{}-{SEED}-{INJECT_MODEL_FAULT}",std::process::id()));
     fs::create_dir(&p).expect("fresh directory");
     let dir=Temp(p);
     let mut state=SEED;
@@ -76,7 +76,7 @@ fn run(stats:&mut Stats) {
         for k in &pool {assert_eq!(db.try_get(k).unwrap().as_ref(),model.get(k),"seed {SEED} step {step} key {k:?}");}
         for prefix in [b"".as_slice(),b"\x00",b"\x01",b"\x04",b"\xff"] {
             let want=expected(&model,prefix);
-            assert_eq!(db.scan_all(prefix).unwrap(),want,"seed {SEED} step {step} prefix {prefix:?}");
+            assert_eq!(db.scan_all(prefix).unwrap(),want,"R-RUST-03 model mismatch seed {SEED} step {step} prefix {prefix:?}");
             let limit=(next(&mut state)%9)as usize;
             assert_eq!(db.scan_limit(prefix,limit).unwrap(),want.into_iter().take(limit).collect::<Vec<_>>(),
                 "seed {SEED} step {step} limit {limit}");
@@ -91,7 +91,7 @@ pub fn research_r_rust_03() {
     let result=if outcome.is_ok(){"PASS"}else{"FAIL"};
     println!("{{\"hypothesis\":\"R-RUST-03\",\"engine\":\"rust\",\"result\":\"{result}\",\"commit\":\"{SHA}\",\"seed\":{SEED},\"config\":{{\"ops\":{OPS},\"keys\":{KEYS},\"inject_model_fault\":{INJECT_MODEL_FAULT}}},\"evidence\":{{\"ops_done\":{},\"batches\":{},\"flushes\":{},\"compactions\":{},\"reopens\":{},\"interruptions\":{}}},\"command\":\"cargo test --offline --test research_r_rust_03 -- --nocapture (SEED={SEED}, OPS={OPS}, KEYS={KEYS})\",\"limits\":\"single process; simulated flush and compaction interruptions; independent BTreeMap; not power-loss proof\"}}",
         stats.done,stats.batches,stats.flushes,stats.compactions,stats.reopens,stats.interruptions);
-    assert!(outcome.is_ok(),"R-RUST-03 rejected at seed {SEED}, after {} operations",stats.done);
+    if let Err(cause) = outcome { std::panic::resume_unwind(cause); }
 }
 
 }
@@ -123,7 +123,7 @@ fn expected(model:&Model,prefix:&[u8])->Vec<(Vec<u8>,Vec<u8>)> {
 struct Stats {done:u64,batches:u64,flushes:u64,compactions:u64,reopens:u64,interruptions:u64}
 fn run(stats:&mut Stats) {
     assert!(KEYS>0 && OPS>0);
-    let p=std::env::temp_dir().join(format!("opdb-r03-template-{}-{SEED}",std::process::id()));
+    let p=std::env::temp_dir().join(format!("opdb-r03-template-{}-{SEED}-{INJECT_MODEL_FAULT}",std::process::id()));
     fs::create_dir(&p).expect("fresh directory");
     let dir=Temp(p);
     let mut state=SEED;
@@ -171,7 +171,7 @@ fn run(stats:&mut Stats) {
         for k in &pool {assert_eq!(db.try_get(k).unwrap().as_ref(),model.get(k),"seed {SEED} step {step} key {k:?}");}
         for prefix in [b"".as_slice(),b"\x00",b"\x01",b"\x04",b"\xff"] {
             let want=expected(&model,prefix);
-            assert_eq!(db.scan_all(prefix).unwrap(),want,"seed {SEED} step {step} prefix {prefix:?}");
+            assert_eq!(db.scan_all(prefix).unwrap(),want,"R-RUST-03 model mismatch seed {SEED} step {step} prefix {prefix:?}");
             let limit=(next(&mut state)%9)as usize;
             assert_eq!(db.scan_limit(prefix,limit).unwrap(),want.into_iter().take(limit).collect::<Vec<_>>(),
                 "seed {SEED} step {step} limit {limit}");
@@ -186,7 +186,7 @@ pub fn research_r_rust_03() {
     let result=if outcome.is_ok(){"PASS"}else{"FAIL"};
     println!("{{\"hypothesis\":\"R-RUST-03\",\"engine\":\"rust\",\"result\":\"{result}\",\"commit\":\"{SHA}\",\"seed\":{SEED},\"config\":{{\"ops\":{OPS},\"keys\":{KEYS},\"inject_model_fault\":{INJECT_MODEL_FAULT}}},\"evidence\":{{\"ops_done\":{},\"batches\":{},\"flushes\":{},\"compactions\":{},\"reopens\":{},\"interruptions\":{}}},\"command\":\"cargo test --offline --test research_r_rust_03 -- --nocapture (SEED={SEED}, OPS={OPS}, KEYS={KEYS})\",\"limits\":\"single process; simulated flush and compaction interruptions; independent BTreeMap; not power-loss proof\"}}",
         stats.done,stats.batches,stats.flushes,stats.compactions,stats.reopens,stats.interruptions);
-    assert!(outcome.is_ok(),"R-RUST-03 rejected at seed {SEED}, after {} operations",stats.done);
+    if let Err(cause) = outcome { std::panic::resume_unwind(cause); }
 }
 
 }
@@ -196,8 +196,11 @@ fn template_positive_control() {
 }
 #[test]
 fn template_negative_control() {
-    let rejected=std::panic::catch_unwind(negative::research_r_rust_03);
-    assert!(rejected.is_err(),"deliberate mismatch was not rejected");
+    let cause=std::panic::catch_unwind(negative::research_r_rust_03)
+        .expect_err("deliberate mismatch was not rejected");
+    let message=cause.downcast_ref::<String>().expect("unexpected panic type");
+    assert!(message.contains("R-RUST-03 model mismatch seed 719 step 60"),
+        "negative control failed for the wrong reason: {message}");
 }
 #[test]
 fn template_fixtures_match_committed_source() {
