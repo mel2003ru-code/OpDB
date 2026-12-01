@@ -45,4 +45,9 @@ Add an entry to `hypotheses.json` (id `R-<AREA>-NN`, `engine`, `template` under 
   the damaged copy must open as `BadMagic`, `UnsupportedVersion`, `Corrupt` at the exact record offset, or as a truncated tail
   holding exactly the contents before that record. An `Ok` with other data is a FAIL. First run: 3670 bytes, 12 header errors,
   2755 `Corrupt`, 903 truncated tails, 0 violations.
+- `R-RUST-04`: B-tree insert/replace, point read and inclusive range scan against an independent `BTreeMap` oracle; maps only to R03/R10.
 - `R-PY-01`: `NOT_IMPLEMENTED` (Python Lens against an SQLite/dict oracle).
+
+## Rust Core mapping for R01–R10
+
+`R-RUST-04` is the first runnable Rust Core adapter. It checks the in-memory B-tree's insert/replace, point-read and bounded-range behavior against an independent `BTreeMap` and maps narrowly to R03 and R10. The full capability map, including unsupported Rust topics, is in [RUST_RESEARCH_MAP.md](RUST_RESEARCH_MAP.md). Existing Python/SQLite probes are retained as a separate engine result; an unsupported Rust capability is `NOT_IMPLEMENTED`, never a Rust `PASS`.
