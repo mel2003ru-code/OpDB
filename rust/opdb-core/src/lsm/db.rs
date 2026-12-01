@@ -11,7 +11,7 @@
 use super::manifest::{read_manifest, sync_dir, write_manifest, ManifestEntry};
 use super::memtable::Memtable;
 use super::sstable::{write_sstable, Entry, SsTable};
-use super::wal::{read_wal, repair_wal, WalWriter, WAL_HEADER_LEN, WAL_MAGIC};
+use super::wal::{incomplete_file_header, read_wal, repair_wal, WalWriter};
 use super::SyncPolicy;
 use crate::{Error, Op, Result};
 use std::collections::BTreeMap;
@@ -101,6 +101,8 @@ impl Db {
         sync_dir(&dir)?;
         // Live WAL segments: newer than the last flush, replayed oldest first.
         let mut live: Vec<u64> = Vec::new();
+        let mut obsolete = Vec::new();
+        let mut incomplete = Vec::new();
         for item in fs::read_dir(&dir)? {
             let item = item?;
             let file_name = item.file_name();
@@ -109,13 +111,13 @@ impl Db {
                 if seq > flushed {
                     live.push(seq);
                 } else {
-                    let _ = fs::remove_file(item.path()); // flushed already: obsolete
+                    obsolete.push(item.path()); // flushed already: obsolete
                 }
             } else if name.ends_with(".tmp")
                 || (name.starts_with("sst-") && name.ends_with(".sst") && !listed.iter().any(|l| l == name))
             {
                 // Leftovers of a crashed flush: the manifest is the single source of truth for live tables.
-                let _ = fs::remove_file(item.path());
+                obsolete.push(item.path());
             }
         }
         live.sort_unstable();
@@ -126,18 +128,12 @@ impl Db {
             Some(&last) => (last, dir.join(wal_name(last))),
             None => (flushed + 1, dir.join(wal_name(flushed + 1))),
         };
-        if live.is_empty() {
-            wal = Some(WalWriter::create(&wal_path, policy)?);
-        }
         for (i, seq) in live.iter().enumerate() {
             let path = dir.join(wal_name(*seq));
             // A crash between creating the file and writing its header leaves a header prefix and no data.
             let raw = fs::read(&path)?;
-            if raw.len() < WAL_HEADER_LEN as usize && WAL_MAGIC.starts_with(&raw[..raw.len().min(8)]) {
-                fs::remove_file(&path)?;
-                if i + 1 == live.len() {
-                    wal = Some(WalWriter::create(&path, policy)?);
-                }
+            if incomplete_file_header(&raw) {
+                incomplete.push(path);
                 continue;
             }
             let replay = read_wal(&path)?;
@@ -152,6 +148,16 @@ impl Db {
             } else if let Some(offset) = replay.torn_tail {
                 return Err(Error::Corrupt { offset });
             }
+        }
+        // A corrupt or unsupported live WAL must fail before deleting any file.
+        for path in incomplete {
+            fs::remove_file(path)?;
+        }
+        if wal.is_none() && torn.is_none() {
+            wal = Some(WalWriter::create(&wal_path, policy)?);
+        }
+        for path in obsolete {
+            let _ = fs::remove_file(path);
         }
         sync_dir(&dir)?;
         Ok(Db { directory_lock: Some(directory_lock), dir, policy, mem, wal,
