@@ -25,6 +25,12 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-026 M6 Rust: atomic write batches](TASK-026-m6-rust-atomic-batch.md) | M6 | BLOCKED_OWNER | abandoned, see PROGRESS.md |
 | [TASK-024 M4 sum at signed 64-bit limits and on overflow](TASK-024-m4-sum-int64-limits.md) | M4 | DONE | #116 |
 | [TASK-025 M2 failed mixed batch leaves Source and Lens unchanged](TASK-025-m2-mixed-batch-rollback.md) | M2 | DONE | #107 |
+| [TASK-077 Rust B-tree 4096-byte disk page codec](TASK-077-m6-btree-page-codec.md) | M6 | IN_PROGRESS | — |
+| [TASK-078 Rust B-tree append-only disk page storage](TASK-078-m6-btree-disk-pages.md) | M6 | READY | — |
+| [TASK-079 Rust B-tree atomic root publication](TASK-079-m6-btree-manifest.md) | M6 | READY | — |
+| [TASK-080 Rust B-tree validated crash recovery](TASK-080-m6-btree-recovery.md) | M6 | READY | — |
+| [TASK-081 Rust B-tree persistent operations](TASK-081-m6-btree-persistent-ops.md) | M6 | READY | — |
+| [TASK-082 Rust B-tree vs SQLite benchmark](TASK-082-m6-btree-sqlite-benchmark.md) | M6 | READY | — |
 | [TASK-027 M3 damaged stored Lens metadata is detected at open and rebuilt](TASK-027-m3-stored-lens-damage.md) | M3 | READY | — |
 | [TASK-028 M6 Rust: encode and decode a write batch](TASK-028-m6-rust-batch-codec.md) | M6 | DONE | #121 |
 | [TASK-029 M4 caller-defined grouping, groups appearing and disappearing](TASK-029-m4-custom-grouping.md) | M4 | DONE | #122 |

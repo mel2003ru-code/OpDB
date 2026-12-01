@@ -1,0 +1,166 @@
+//! Experimental 4096-byte B-tree disk page codec (not a committed store).
+//! Format v0: magic[8], version LE u32, kind u8, reserved[3],
+//! page ID LE u64, generation LE u64, entry count LE u16,
+//! child count LE u16, payload length LE u32, payload, zero padding,
+//! CRC32 LE u32 over the first 4092 bytes.
+//! Payload: child IDs (u64 LE), then [key length u16 LE, value length
+//! u16 LE, key, value] for each sorted unique key.
+//! Not compatible with existing LSM files or the in-memory page arena.
+
+pub const PAGE_SIZE: usize = 4096;
+pub const FORMAT_VERSION: u32 = 0;
+pub const MAGIC: &[u8; 8] = b"OPDBBT0\0";
+const HEADER_SIZE: usize = 40;
+const CRC_OFFSET: usize = PAGE_SIZE - 4;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DiskPage {
+    pub id: u64,
+    pub generation: u64,
+    pub entries: Vec<(Vec<u8>, Vec<u8>)>,
+    /// Empty for a leaf, otherwise entries.len() + 1 page IDs.
+    pub children: Vec<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PageError {
+    BadLength,
+    BadMagic,
+    UnsupportedVersion(u32),
+    Checksum,
+    Malformed,
+    TooLarge,
+}
+
+fn crc32(bytes: &[u8]) -> u32 {
+    let mut crc = !0u32;
+    for &byte in bytes {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            crc = if crc & 1 == 1 { (crc >> 1) ^ 0xEDB_88320 } else { crc >> 1 };
+        }
+    }
+    !crc
+}
+
+fn valid(page: &DiskPage) -> bool {
+    if page.id == 0 || page.generation == 0 {
+        return false;
+    }
+    if !page.children.is_empty()
+        && (page.entries.is_empty() || page.children.len() != page.entries.len() + 1)
+    {
+        return false;
+    }
+    if page.children.iter().any(|id| *id == 0 || *id == page.id) {
+        return false;
+    }
+    page.entries.windows(2).all(|pair| pair[0].0 < pair[1].0)
+}
+
+fn put(out: &mut [u8; PAGE_SIZE], pos: &mut usize, field: &[u8]) -> Result<(), PageError> {
+    let end = pos.checked_add(field.len()).ok_or(PageError::TooLarge)?;
+    if end > CRC_OFFSET {
+        return Err(PageError::TooLarge);
+    }
+    out[*pos..end].copy_from_slice(field);
+    *pos = end;
+    Ok(())
+}
+
+pub fn encode(page: &DiskPage) -> Result<[u8; PAGE_SIZE], PageError> {
+    if !valid(page) {
+        return Err(PageError::Malformed);
+    }
+    let count = u16::try_from(page.entries.len()).map_err(|_| PageError::TooLarge)?;
+    let children = u16::try_from(page.children.len()).map_err(|_| PageError::TooLarge)?;
+    let mut out = [0u8; PAGE_SIZE];
+    out[..8].copy_from_slice(MAGIC);
+    out[8..12].copy_from_slice(&FORMAT_VERSION.to_le_bytes());
+    out[12] = if page.children.is_empty() { 1 } else { 2 };
+    out[16..24].copy_from_slice(&page.id.to_le_bytes());
+    out[24..32].copy_from_slice(&page.generation.to_le_bytes());
+    out[32..34].copy_from_slice(&count.to_le_bytes());
+    out[34..36].copy_from_slice(&children.to_le_bytes());
+    let mut pos = HEADER_SIZE;
+    for &child in &page.children {
+        put(&mut out, &mut pos, &child.to_le_bytes())?;
+    }
+    for (key, value) in &page.entries {
+        let klen = u16::try_from(key.len()).map_err(|_| PageError::TooLarge)?;
+        let vlen = u16::try_from(value.len()).map_err(|_| PageError::TooLarge)?;
+        put(&mut out, &mut pos, &klen.to_le_bytes())?;
+        put(&mut out, &mut pos, &vlen.to_le_bytes())?;
+        put(&mut out, &mut pos, key)?;
+        put(&mut out, &mut pos, value)?;
+    }
+    let used = u32::try_from(pos - HEADER_SIZE).map_err(|_| PageError::TooLarge)?;
+    out[36..40].copy_from_slice(&used.to_le_bytes());
+    let sum = crc32(&out[..CRC_OFFSET]);
+    out[CRC_OFFSET..].copy_from_slice(&sum.to_le_bytes());
+    Ok(out)
+}
+
+fn take<'a>(bytes: &'a [u8], pos: &mut usize, len: usize, end: usize) -> Result<&'a [u8], PageError> {
+    let next = pos.checked_add(len).ok_or(PageError::Malformed)?;
+    if next > end {
+        return Err(PageError::Malformed);
+    }
+    let result = &bytes[*pos..next];
+    *pos = next;
+    Ok(result)
+}
+
+pub fn decode(bytes: &[u8]) -> Result<DiskPage, PageError> {
+    if bytes.len() != PAGE_SIZE {
+        return Err(PageError::BadLength);
+    }
+    if &bytes[..8] != MAGIC {
+        return Err(PageError::BadMagic);
+    }
+    let version = u32::from_le_bytes(bytes[8..12].try_into().unwrap());
+    if version != FORMAT_VERSION {
+        return Err(PageError::UnsupportedVersion(version));
+    }
+    let expected = u32::from_le_bytes(bytes[CRC_OFFSET..].try_into().unwrap());
+    if crc32(&bytes[..CRC_OFFSET]) != expected {
+        return Err(PageError::Checksum);
+    }
+    if (bytes[12] != 1 && bytes[12] != 2) || bytes[13..16] != [0; 3] {
+        return Err(PageError::Malformed);
+    }
+    let id = u64::from_le_bytes(bytes[16..24].try_into().unwrap());
+    let generation = u64::from_le_bytes(bytes[24..32].try_into().unwrap());
+    let count = u16::from_le_bytes(bytes[32..34].try_into().unwrap()) as usize;
+    let nchildren = u16::from_le_bytes(bytes[34..36].try_into().unwrap()) as usize;
+    let used = u32::from_le_bytes(bytes[36..40].try_into().unwrap()) as usize;
+    let end = HEADER_SIZE.checked_add(used).ok_or(PageError::Malformed)?;
+    if end > CRC_OFFSET || bytes[end..CRC_OFFSET].iter().any(|b| *b != 0) {
+        return Err(PageError::Malformed);
+    }
+    // Prevent untrusted counts from allocating unbounded vectors.
+    if count > used / 4 || nchildren > used / 8 {
+        return Err(PageError::Malformed);
+    }
+    let mut pos = HEADER_SIZE;
+    let mut children = Vec::with_capacity(nchildren);
+    for _ in 0..nchildren {
+        children.push(u64::from_le_bytes(take(bytes, &mut pos, 8, end)?.try_into().unwrap()));
+    }
+    let mut entries = Vec::with_capacity(count);
+    for _ in 0..count {
+        let key_len = u16::from_le_bytes(take(bytes, &mut pos, 2, end)?.try_into().unwrap()) as usize;
+        let val_len = u16::from_le_bytes(take(bytes, &mut pos, 2, end)?.try_into().unwrap()) as usize;
+        let key = take(bytes, &mut pos, key_len, end)?.to_vec();
+        let value = take(bytes, &mut pos, val_len, end)?.to_vec();
+        entries.push((key, value));
+    }
+    let page = DiskPage { id, generation, entries, children };
+    if pos != end
+        || !valid(&page)
+        || (bytes[12] == 1) != page.children.is_empty()
+    {
+        return Err(PageError::Malformed);
+    }
+    Ok(page)
+}

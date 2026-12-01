@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub mod btree;
+pub mod btree_disk;
 pub mod lsm;
 
 pub const MAGIC: &[u8; 8] = b"OPDBRS0\0";
