@@ -1,0 +1,1 @@
+Port the original R10 integer SUM identity to native B-tree range reads. Preserve all 400 rows, check 120 whole/split sums against a flat row oracle, and detect an injected error. Scope is in-memory research only.

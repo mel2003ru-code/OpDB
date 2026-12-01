@@ -23,3 +23,4 @@ R-RUST-08 adds bounded R03 evidence for primary-key lookup/range and update cost
 R-RUST-09 ports the dynamic index lifecycle workload to Rust B-trees; its secondary index exists only in the research harness and does not imply a query planner or engine feature.
 R-RUST-10 ports the deterministic FIFO/LRU reference-model comparison to Rust while driving actual B-tree lookups; the cache remains a synthetic research model and R04 is still partial.
 R-RUST-11 ports the bounded synthetic phase-change prediction guard to Rust and checks every decision against independent prefix recomputation; confidence and cost thresholds are assumed, so R05 remains partial and no engine predictor or Reflex behavior is claimed.
+R-RUST-12 ports the original R10 split-range signed SUM to native B-tree range reads, retaining duplicate tenant/bucket rows and checking an independent flat row oracle. R10 remains PARTIAL.
