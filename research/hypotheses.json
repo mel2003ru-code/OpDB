@@ -1,5 +1,14 @@
 [
   {
+    "id": "R-RUST-10",
+    "engine": "rust",
+    "title": "Rust B-tree oracle-checked lookups drive test-only FIFO and LRU group-cache models",
+    "template": "research/rust/r_rust_10.rs.tmpl",
+    "test_name": "research_r_rust_10",
+    "ops": 1500,
+    "keys": 2048
+  },
+  {
     "id": "R-RUST-09",
     "engine": "rust",
     "title": "Rust B-tree secondary-index create, drop, rebuild and query updates match an independent oracle",
