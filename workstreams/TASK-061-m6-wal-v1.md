@@ -1,0 +1,5 @@
+# TASK-061 — M6 WAL v1 protected record framing
+
+Owner approved WAL v1 on 2026-12-01. Add CRC-32 of record header before payload; validate before using length. Keep original Store v0 unchanged. Reject legacy LSM WAL v0 without append, repair, conversion or cleanup on failed open. Only genuine prefixes of new file header qualify for header recreation. Update the existing independent exact-byte writer expectation for v1 (no weakened checks). Preserve existing torn-tail and corruption tests. Document the compatibility break.
+
+Acceptance: ordinary Python/Rust regression, exact v1 bytes, every bit of a complete multi-batch log rejected without any mutation, every interior cut of each record reproduces the precise prior batches and permits repair/reappend, corrupt first acknowledged length never deletes subsequent batches, v0 refused without mutation, independent extra probe. Header CRC detects accidental corruption, not malicious recomputation or physical truncation of previously acknowledged bytes. No production or power-loss claim.
