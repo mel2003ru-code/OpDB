@@ -14,6 +14,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub mod btree;
 pub mod btree_disk;
+pub mod alpha_cli;
 pub mod lsm;
 
 pub const MAGIC: &[u8; 8] = b"OPDBRS0\0";
