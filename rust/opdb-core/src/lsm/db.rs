@@ -15,7 +15,7 @@ use super::wal::{read_wal, repair_wal, WalWriter, WAL_HEADER_LEN, WAL_MAGIC};
 use super::SyncPolicy;
 use crate::{Error, Op, Result};
 use std::collections::BTreeMap;
-use std::fs;
+use std::fs::{self, File, TryLockError};
 use std::path::{Path, PathBuf};
 
 fn wal_name(seq: u64) -> String {
@@ -35,7 +35,38 @@ fn wal_seq_of(name: &str) -> Option<u64> {
     }
 }
 
+/// Acquire a lifetime lock before reading or cleaning any database files.
+/// On Unix the lock follows the directory inode (including symlink aliases)
+/// and survives WAL/manifest rotation without creating a visible file.
+/// Windows uses a persistent sibling lock because directory handles cannot
+/// be locked by std File::try_lock. The database directory must not be renamed,
+/// removed or replaced while open, and non-cooperating writers are unsupported.
+fn lock_directory(dir: &Path) -> Result<File> {
+    #[cfg(unix)]
+    let file = File::open(dir)?;
+    #[cfg(windows)]
+    let file = {
+        let canonical = fs::canonicalize(dir)?;
+        let name = canonical.file_name().ok_or_else(||
+            std::io::Error::other("LSM database cannot be a filesystem root"))?;
+        let mut lock_name = std::ffi::OsString::from(".");
+        lock_name.push(name);
+        lock_name.push(".opdb-lsm-lock");
+        std::fs::OpenOptions::new().read(true).write(true)
+            .create(true).truncate(false).open(canonical.with_file_name(lock_name))?
+    };
+    #[cfg(not(any(unix, windows)))]
+    let file: File = return Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported, "LSM exclusive lock unsupported").into());
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(TryLockError::WouldBlock) => Err(Error::Busy),
+        Err(TryLockError::Error(e)) => Err(e.into()),
+    }
+}
+
 pub struct Db {
+    directory_lock: Option<File>,
     dir: PathBuf,
     policy: SyncPolicy,
     mem: Memtable,
@@ -55,6 +86,7 @@ impl Db {
     pub fn open(dir: impl AsRef<Path>, policy: SyncPolicy) -> Result<Db> {
         let dir = dir.as_ref().to_path_buf();
         fs::create_dir_all(&dir)?;
+        let directory_lock = lock_directory(&dir)?;
         let manifest = read_manifest(&dir)?;
         let mut tables = Vec::new();
         let mut flushed = 0u64;
@@ -122,7 +154,8 @@ impl Db {
             }
         }
         sync_dir(&dir)?;
-        Ok(Db { dir, policy, mem, wal, wal_path, wal_seq, tables, torn, closed: false, compact_at: None })
+        Ok(Db { directory_lock: Some(directory_lock), dir, policy, mem, wal,
+            wal_path, wal_seq, tables, torn, closed: false, compact_at: None })
     }
 
     /// Offset of an unreplayed damaged WAL tail found at open, until `repair()`.
@@ -352,10 +385,23 @@ impl Db {
 
     pub fn close(&mut self) -> Result<()> {
         self.closed = true;
-        if let Some(mut w) = self.wal.take() {
-            w.close()?;
-        }
-        Ok(())
+        let result = match self.wal.take() {
+            Some(mut w) => w.close(),
+            None => Ok(()),
+        };
+        // Release only after the writer is closed, including when sync failed.
+        // On an earlier poisoned operation the lock remains held until close/drop.
+        self.directory_lock = None;
+        result
+    }
+}
+
+// Drop WAL and table handles before the lifetime lock, including unwinding.
+impl Drop for Db {
+    fn drop(&mut self) {
+        self.wal = None;
+        self.tables.clear();
+        self.directory_lock = None;
     }
 }
 
