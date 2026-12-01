@@ -1,5 +1,5 @@
 use std::path::PathBuf;
-#[path = "../research/rust/r02_lsm_bytes.rs"]
+#[path = "../../../research/rust/r02_lsm_bytes.rs"]
 mod r02_lsm_bytes;
 
 fn temp_dir(label: &str) -> PathBuf {
