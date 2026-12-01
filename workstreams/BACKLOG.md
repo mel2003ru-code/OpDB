@@ -55,6 +55,6 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-058 M6 WAL fail-closed after uncertain I/O](TASK-058-m6-wal-fail-closed.md) | M6 | DONE | #189 |
 | [TASK-059 M6 SSTable complete byte-corruption sweep](TASK-059-m6-sstable-full-sweep.md) | M6 | IN_PROGRESS | — |
 | [TASK-052 M6 Rust LSM L11: recovery of orphans and half-finished flush or compaction](workstreams\TASK-052-m6-lsm-l11-recovery.md) | M6 | READY | — |
-| [TASK-053 M6 Rust LSM L12: prefix scan over memtable and SSTables](workstreams\TASK-053-m6-lsm-l12-scan.md) | M6 | READY | — |
+| [TASK-053 M6 Rust LSM L12: prefix scan over memtable and SSTables](workstreams\TASK-053-m6-lsm-l12-scan.md) | M6 | IN_PROGRESS | — |
 | [TASK-054 M6 Rust LSM L14: kill test under EveryBatch](workstreams\TASK-054-m6-lsm-l14-kill-test.md) | M6 | READY | — |
 | [TASK-055 M6 Rust LSM L15: bulk-insert example for the benchmark](workstreams\TASK-055-m6-lsm-l15-bulk-example.md) | M6 | READY | — |
