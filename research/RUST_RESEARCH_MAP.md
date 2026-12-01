@@ -11,8 +11,8 @@ Status as of the Rust Core with the in-memory B-tree, LSM stage 1, and no query 
 | R05 changing workloads and Reflex | NOT_IMPLEMENTED | No Rust query optimizer, predictor, or Reflex control. |
 | R06 concurrent transactions | NOT_IMPLEMENTED | Rust LSM exclusive directory ownership is tested in TASK-060; no transaction/isolation/concurrency API. |
 | R07 crash recovery | PARTIAL | Existing LSM kill/recovery and manifest-interruption tests (TASK-052/TASK-054); the B-tree itself is memory-only. |
-| R08 tail latency | NOT_IMPLEMENTED | Existing LSM bulk benchmark reports medians and ranges, not B-tree p95/p99 or rebuild blocking. |
+| R08 tail latency | PARTIAL | `R-RUST-05` measures verified in-memory B-tree point/range p50/p95/p99 in one deterministic run; no rebuild blocking, OS-cache or production tail-latency study. |
 | R09 autonomous operations | NOT_IMPLEMENTED | Rust storage engine does not perform diagnosis, deployment, or resource admission. |
 | R10 correctness and safety | PARTIAL | LSM model fuzz (TASK-062), WAL/SSTable corruption coverage (TASK-059/TASK-061), and new B-tree model probe `R-RUST-04`; no universal proof. |
 
-`R-RUST-04` is the first live adapter for supported B-tree operations and maps only to R03/R10. Existing evidence is reused; this task does not repeat LSM crash, corruption, or model-fuzz suites. Unsupported topics remain visible rather than being reported as PASS.
+`R-RUST-04` checks B-tree model correctness and maps only to R03/R10. `R-RUST-05` measures a bounded in-memory B-tree read workload and maps narrowly to R08. Existing evidence is reused; these tasks do not repeat LSM crash, corruption, or model-fuzz suites. Unsupported topics remain visible rather than being reported as PASS.

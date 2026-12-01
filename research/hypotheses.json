@@ -27,6 +27,15 @@
     "keys": 31
   },
   {
+    "id": "R-RUST-05",
+    "engine": "rust",
+    "title": "Verified in-memory B-tree point and inclusive range read latency distributions",
+    "template": "research/rust/r_rust_05.rs.tmpl",
+    "test_name": "research_r_rust_05",
+    "ops": 1000,
+    "keys": 4096
+  },
+  {
     "id": "R-PY-01",
     "engine": "python",
     "title": "The Python numeric Lens equals an independent SQLite/dict oracle on random batches",
