@@ -22,10 +22,14 @@ correctness reference and is not touched.
 ## 3. Components
 1. **Memtable**: sorted map `key -> Option<value>` (`None` is a tombstone), byte-ordered keys, size accounting; frozen and
    flushed when it reaches 4 MiB.
-2. **WAL**: one segment per memtable. Record = the existing experimental record layout (`kind u8, key len u32, value len
-   u32, key, value, crc32`); a batch is ONE record of kind 3 whose value is `encode_ops(ops)` (`rust/opdb-core`
-   TASK-028), so the length framing and the CRC protect the batch as a unit. A torn tail is detected on open and cut by
-   `repair`, exactly as in the v0 store.
+2. **WAL**: one segment per memtable. Owner-approved experimental WAL v1 (2026-12-01), distinct from the original
+   append-only Store v0. File header is magic OPDBWAL followed by version 1 (12 bytes). Each batch is one record:
+   kind u8 (3), key length u32 (0), payload length u32, CRC-32 of these first nine bytes, payload encode_ops(ops),
+   then CRC-32 of the entire preceding record. Integers are LE. Verify the header CRC before trusting the payload
+   length or classifying a torn tail. Reject corrupted complete headers and records without truncation. Under the
+   prefix-truncation crash model, explicit repair can remove an incomplete final record. Legacy WAL v0 is rejected
+   without append, repair or implicit conversion; preserve it for offline export/migration. This does not distinguish
+   physical truncation of an acknowledged record from a crash prefix, nor prove power-loss safety.
 3. **SSTable**: immutable file, sorted entries in data blocks of about 4 KiB, then an index block (first key of each
    block and its offset), then a footer (magic, format version, index offset, entry count, crc32 of the footer). Written
    to `name.tmp`, synced, renamed. No Bloom filter in stage 1 (a later, measured addition).
