@@ -70,3 +70,4 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-069 Rust R01 aggregate maintenance model](TASK-069-rust-r01-aggregate.md) | M6 | DONE | #209 |
 | [TASK-070 Rust R02 logical LSM write-byte probe](TASK-070-rust-r02-logical-write-bytes.md) | M6 | DONE | #211 |
 | [TASK-071 Rust R03 primary-index cost probe](TASK-071-rust-r03-index-cost.md) | M6 | DONE | #213 |
+| [TASK-072 Rust R03 dynamic index lifecycle probe](TASK-072-rust-r03-index-lifecycle.md) | M6 | IN_PROGRESS | — |
