@@ -20,7 +20,7 @@ fn counter(db: &Db) -> u64 {
 
 #[test]
 fn research_r_rust_13() {
-    let dir = std::env::temp_dir().join(format!("opdb-r13-{}-{}", std::process::id(), SEED));
+    let dir = std::env::temp_dir().join(format!("opdb-r13-{}-{}-{}", std::process::id(), SEED, INJECT_MODEL_FAULT));
     fs::create_dir(&dir).unwrap();
     let scratch = Scratch(dir);
     let path = &scratch.0;
