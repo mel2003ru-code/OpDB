@@ -32,6 +32,8 @@ fn expected_record(payload: &[u8]) -> Vec<u8> {
     let mut rec = vec![3u8];
     rec.extend_from_slice(&0u32.to_le_bytes());
     rec.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+    let header_crc = crc32(&rec);
+    rec.extend_from_slice(&header_crc.to_le_bytes());
     rec.extend_from_slice(payload);
     let crc = crc32(&rec);
     rec.extend_from_slice(&crc.to_le_bytes());
@@ -51,7 +53,7 @@ fn file_bytes_are_exactly_the_documented_layout() {
     let p = tmp("t044-bytes");
     let mut w = WalWriter::create(&p, SyncPolicy::EveryBatch).unwrap();
     let mut expected = WAL_MAGIC.to_vec();
-    expected.extend_from_slice(&0u32.to_le_bytes());
+    expected.extend_from_slice(&1u32.to_le_bytes());
     assert_eq!(expected.len() as u64, WAL_HEADER_LEN);
     for b in batches() {
         w.append_batch(&b).unwrap();
