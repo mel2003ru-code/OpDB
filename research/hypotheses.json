@@ -103,5 +103,23 @@
     "test_name": "research_r_rust_12",
     "ops": 120,
     "keys": 12
+  },
+  {
+    "id": "R-RUST-13",
+    "engine": "rust",
+    "title": "Exclusive LSM writers preserve every acknowledged increment after reopen",
+    "template": "research/rust/r_rust_13.rs.tmpl",
+    "test_name": "research_r_rust_13",
+    "ops": 100,
+    "keys": 4
+  },
+  {
+    "id": "R-RUST-14",
+    "engine": "rust",
+    "title": "Modeled cost admission selects B-tree lookup or source scan",
+    "template": "research/rust/r_rust_14.rs.tmpl",
+    "test_name": "research_r_rust_14",
+    "ops": 120,
+    "keys": 32
   }
 ]

@@ -9,10 +9,10 @@ Status as of the Rust Core with the in-memory B-tree, LSM stage 1, and no query 
 | R03 adaptive indexes and Lens | PARTIAL | `R-RUST-04` checks ordered B-tree point/range behavior against `BTreeMap`; `R-RUST-08` compares bounded B-tree point/range and update observations with linear scans; `R-RUST-09` checks test-only secondary-index create/drop/rebuild and query maintenance against an independent oracle; no engine adaptive selection, native Lens, or cutover. |
 | R04 RAM, cache and eviction | PARTIAL | `R-RUST-10` drives the actual Rust B-tree with oracle-checked accesses and compares test-only FIFO/LRU models over synthetic key groups; no engine page-cache, real page IDs, RAM or I/O metrics. |
 | R05 changing workloads and Reflex | PARTIAL | `R-RUST-11` checks a synthetic phase-change admission guard against independent prefix recomputation; no Rust query optimizer, engine predictor, Reflex control, or SSD prefetch. |
-| R06 concurrent transactions | NOT_IMPLEMENTED | Rust LSM exclusive directory ownership is tested in TASK-060; no transaction/isolation/concurrency API. |
+| R06 concurrent transactions | PARTIAL | R-RUST-13 checks four competing LSM writers and the reopened counter. Exclusive ownership serializes each increment. Concurrent read snapshots are unsupported. |
 | R07 crash recovery | PARTIAL | Existing LSM kill/recovery and manifest-interruption tests (TASK-052/TASK-054); the B-tree itself is memory-only. |
 | R08 tail latency | PARTIAL | `R-RUST-05` measures verified in-memory B-tree point/range p50/p95/p99 in one deterministic run; no rebuild blocking, OS-cache or production tail-latency study. |
-| R09 autonomous operations | NOT_IMPLEMENTED | Rust storage engine does not perform diagnosis, deployment, or resource admission. |
+| R09 autonomous operations | PARTIAL | R-RUST-14 compares a test-only admission decision to fixed expectations and checks native B-tree lookup or scan results. Engine resource admission is unsupported. |
 | R10 correctness and safety | PARTIAL | LSM model fuzz (TASK-062), WAL/SSTable corruption coverage (TASK-059/TASK-061), B-tree model probe `R-RUST-04`, and R01 aggregate oracle `R-RUST-06`; no universal proof. |
 
 `R-RUST-04` checks B-tree model correctness and maps only to R03/R10. `R-RUST-05` measures a bounded in-memory B-tree read workload and maps narrowly to R08. `R-RUST-06` checks a research-only incremental aggregate model against a full independent oracle and maps partially to R01/R10; it is not an engine Lens API. Existing evidence is reused; these tasks do not repeat LSM crash, corruption, or model-fuzz suites. Unsupported topics remain visible rather than being reported as PASS.
@@ -24,3 +24,5 @@ R-RUST-09 ports the dynamic index lifecycle workload to Rust B-trees; its second
 R-RUST-10 ports the deterministic FIFO/LRU reference-model comparison to Rust while driving actual B-tree lookups; the cache remains a synthetic research model and R04 is still partial.
 R-RUST-11 ports the bounded synthetic phase-change prediction guard to Rust and checks every decision against independent prefix recomputation; confidence and cost thresholds are assumed, so R05 remains partial and no engine predictor or Reflex behavior is claimed.
 R-RUST-12 ports the original R10 split-range signed SUM to native B-tree range reads, retaining duplicate tenant/bucket rows and checking an independent flat row oracle. R10 remains PARTIAL.
+
+NOT_IMPLEMENTED denotes an unsupported research track. PARTIAL indicates only the named behavior was exercised.
