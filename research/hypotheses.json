@@ -1,5 +1,14 @@
 [
   {
+    "id": "R-RUST-07",
+    "engine": "rust",
+    "title": "Bounded logical WAL and SSTable write-byte accounting through deterministic updates and compaction",
+    "template": "research/rust/r_rust_07.rs.tmpl",
+    "test_name": "research_r_rust_07",
+    "ops": 360,
+    "keys": 64
+  },
+  {
     "id": "R-RUST-01",
     "engine": "rust",
     "title": "The Rust store equals a HashMap model under random put/delete, clean reopen and torn-tail cuts",

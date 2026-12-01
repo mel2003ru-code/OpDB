@@ -5,7 +5,7 @@ Status as of the Rust Core with the in-memory B-tree, LSM stage 1, and no query 
 | Research | Rust Core status | Evidence or missing capability |
 | --- | --- | --- |
 | R01 repeated computation, CPU and throughput | PARTIAL | `R-RUST-06` measures a bounded test-only incremental tenant-sum model versus repeated B-tree scans through mutations; no native Lens or broad CPU/throughput study. |
-| R02 physical reads, bytes written and amplification | NOT_IMPLEMENTED | No physical I/O counters; logical file size is not a physical read/write measurement. |
+| R02 physical reads, bytes written and amplification | PARTIAL | `R-RUST-07` counts bounded WAL record and SSTable logical bytes through flush/compaction; no physical I/O counters or SSD amplification claim. |
 | R03 adaptive indexes and Lens | PARTIAL | `R-RUST-04` checks ordered B-tree point/range behavior against `BTreeMap`; no adaptive selection, Lens, cutover, or maintenance-cost study. |
 | R04 RAM, cache and eviction | NOT_IMPLEMENTED | No page-cache or eviction policy/metrics in Rust Core. |
 | R05 changing workloads and Reflex | NOT_IMPLEMENTED | No Rust query optimizer, predictor, or Reflex control. |
@@ -16,3 +16,6 @@ Status as of the Rust Core with the in-memory B-tree, LSM stage 1, and no query 
 | R10 correctness and safety | PARTIAL | LSM model fuzz (TASK-062), WAL/SSTable corruption coverage (TASK-059/TASK-061), B-tree model probe `R-RUST-04`, and R01 aggregate oracle `R-RUST-06`; no universal proof. |
 
 `R-RUST-04` checks B-tree model correctness and maps only to R03/R10. `R-RUST-05` measures a bounded in-memory B-tree read workload and maps narrowly to R08. `R-RUST-06` checks a research-only incremental aggregate model against a full independent oracle and maps partially to R01/R10; it is not an engine Lens API. Existing evidence is reused; these tasks do not repeat LSM crash, corruption, or model-fuzz suites. Unsupported topics remain visible rather than being reported as PASS.
+
+
+R-RUST-07 adds partial R02 evidence from bounded Rust LSM logical-file accounting; physical device I/O and SQLite comparisons remain unsupported.
