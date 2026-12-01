@@ -47,6 +47,7 @@ Add an entry to `hypotheses.json` (id `R-<AREA>-NN`, `engine`, `template` under 
   2755 `Corrupt`, 903 truncated tails, 0 violations.
 - `R-RUST-04`: B-tree insert/replace, point read and inclusive range scan against an independent `BTreeMap` oracle; maps only to R03/R10.
 - `R-RUST-05`: deterministic B-tree point and inclusive range latency distributions, with oracle validation outside timed sections; maps narrowly to R08 and is not a storage or production benchmark.
+- `R-RUST-06`: bounded Rust B-tree upsert/delete workload comparing test-only incremental tenant sums and repeated scan aggregates to a full `BTreeMap` oracle; contributes partial R01 evidence and is not a native Lens.
 - `R-PY-01`: `NOT_IMPLEMENTED` (Python Lens against an SQLite/dict oracle).
 
 ## Rust Core mapping for R01–R10
