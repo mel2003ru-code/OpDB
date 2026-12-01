@@ -155,7 +155,7 @@ def verify(path, sha):
             record.get("platform") != "linux-x86_64" or
             record.get("kind") != "DRY_RUN_ONLY" or
             record.get("publish_authorized") is not False or
-            record.get("components") != ["alpha_cli", "lsm_bulk"]):
+            record.get("components") != ["alpha_cli", "alpha_kill_worker", "lsm_bulk"]):
         raise ValueError("invalid or unpinned dry-run manifest")
     filename = "opdb-dryrun-" + sha[:12] + ".tar.gz"
     if (record.get("artifact") != filename or
