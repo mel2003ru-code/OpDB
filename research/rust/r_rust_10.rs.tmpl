@@ -4,7 +4,8 @@ mod r04_cache_trace;
 
 const SEED: u64 = __SEED__;
 const OPS: usize = __OPS__;
-const ROWS: usize = __KEYS__;
+const KEY_GROUPS: usize = __KEYS__;
+const ROWS: usize = KEY_GROUPS * 32;
 const SHA: &str = "__SHA__";
 const INJECT_MODEL_FAULT: bool = false;
 
@@ -12,8 +13,8 @@ const INJECT_MODEL_FAULT: bool = false;
 fn research_r_rust_10() {
     let report = r04_cache_trace::run(SEED, OPS, ROWS, INJECT_MODEL_FAULT)
         .unwrap_or_else(|failure| panic!("{} at access {} after {} B-tree checks", failure.message, failure.step, failure.checks));
-    println!("{{\"hypothesis\":\"R-RUST-10\",\"engine\":\"rust_btree_with_test_cache_model\",\"result\":\"PASS\",\"commit\":\"{}\",\"seed\":{},\"config\":{{\"ops\":{},\"rows\":{},\"capacity\":{},\"inject_model_fault\":{}}},\"evidence\":{{\"fifo_hits\":{},\"fifo_misses\":{},\"lru_hits\":{},\"lru_misses\":{},\"btree_oracle_checks\":{},\"distinct_synthetic_groups\":{}}},\"limits\":\"B-tree lookup results are oracle-checked; FIFO/LRU cache is a test-only model over groups of eight adjacent keys, not real page IDs or engine eviction, no RAM/I/O metric or production claim\"}}",
-        SHA, report.seed, report.ops, report.rows, report.capacity, INJECT_MODEL_FAULT,
+    println!("{{\"hypothesis\":\"R-RUST-10\",\"engine\":\"rust_btree_with_test_cache_model\",\"result\":\"PASS\",\"commit\":\"{}\",\"seed\":{},\"config\":{{\"ops\":{},\"key_groups\":{},\"rows\":{},\"capacity\":{},\"inject_model_fault\":{}}},\"evidence\":{{\"fifo_hits\":{},\"fifo_misses\":{},\"lru_hits\":{},\"lru_misses\":{},\"btree_oracle_checks\":{},\"distinct_synthetic_groups\":{}}},\"limits\":\"B-tree lookup results are oracle-checked; FIFO/LRU cache is a test-only model over groups of eight adjacent keys, not real page IDs or engine eviction, no RAM/I/O metric or production claim\"}}",
+        SHA, report.seed, report.ops, KEY_GROUPS, report.rows, report.capacity, INJECT_MODEL_FAULT,
         report.fifo_hits, report.fifo_misses, report.lru_hits, report.lru_misses,
         report.btree_oracle_checks, report.distinct_groups);
     assert_eq!(report.fifo_hits + report.fifo_misses, OPS);

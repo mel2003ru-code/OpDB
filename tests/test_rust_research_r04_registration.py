@@ -13,7 +13,7 @@ class RustResearchR04RegistrationTests(unittest.TestCase):
         entries = json.loads((ROOT / "research/hypotheses.json").read_text(encoding="utf-8"))
         item = next(entry for entry in entries if entry["id"] == "R-RUST-10")
         self.assertEqual(item["engine"], "rust")
-        self.assertEqual((item["ops"], item["keys"]), (1500, 2048))
+        self.assertEqual((item["ops"], item["keys"]), (1500, 64))
         template_path = ROOT / item["template"]
         template = template_path.read_text(encoding="utf-8")
         for token in ("__SEED__", "__OPS__", "__KEYS__", "__SHA__"):
@@ -22,7 +22,7 @@ class RustResearchR04RegistrationTests(unittest.TestCase):
             output = pathlib.Path(temp_dir) / "rendered.rs"
             subprocess.run(
                 [sys.executable, str(ROOT / "research/render_research.py"), str(template_path),
-                 str(output), "733", "1500", "2048", "0" * 40],
+                 str(output), "733", "1500", "64", "0" * 40],
                 check=True, capture_output=True, text=True,
             )
             fixture = ROOT / "rust/opdb-core/tests/research_r_rust_10.rs"

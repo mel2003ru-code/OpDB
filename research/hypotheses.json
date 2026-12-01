@@ -6,7 +6,7 @@
     "template": "research/rust/r_rust_10.rs.tmpl",
     "test_name": "research_r_rust_10",
     "ops": 1500,
-    "keys": 2048
+    "keys": 64
   },
   {
     "id": "R-RUST-09",
