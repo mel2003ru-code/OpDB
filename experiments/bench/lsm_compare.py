@@ -36,7 +36,7 @@ def rust_one(binary, input_path, db_path, rows, batch):
             or result.get("batch") != batch
             or result.get("sync") != "every_batch"
             or result.get("verified") is not True
-            or any(not isinstance(result.get(k), (int, float)) or not math.isfinite(result[k]) or result[k] < 0
+            or any(type(result.get(k)) not in (int, float) or not math.isfinite(result[k]) or result[k] < 0
                    for k in ("insert_ms", "close_ms"))):
         raise RuntimeError("Rust verification/metadata mismatch")
     return result
