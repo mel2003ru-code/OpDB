@@ -94,5 +94,14 @@
     "engine": "python",
     "title": "The Python numeric Lens equals an independent SQLite/dict oracle on random batches",
     "status": "NOT_IMPLEMENTED"
+  },
+  {
+    "id": "R-RUST-12",
+    "engine": "rust",
+    "title": "Split-range signed sums on the native B-tree match flat source rows",
+    "template": "research/rust/r_rust_12.rs.tmpl",
+    "test_name": "research_r_rust_12",
+    "ops": 120,
+    "keys": 12
   }
 ]
