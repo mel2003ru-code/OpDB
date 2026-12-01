@@ -52,3 +52,32 @@ fn replacement_then_delete_returns_current_value_and_handles_empty_key() {
     assert_eq!(tree.remove(&[]), None);
     assert!(tree.is_empty());
 }
+
+#[test]
+fn shuffled_removals_preserve_tree_for_reinsertion() {
+    let mut tree = BTree::new(2).unwrap();
+    let mut model = BTreeMap::new();
+    let keys: Vec<Vec<u8>> = (0..256_u16).map(|n| n.to_le_bytes().to_vec()).collect();
+    for (i, key) in keys.iter().enumerate() {
+        let value = vec![(i % 251) as u8; i % 17];
+        tree.insert(key.clone(), value.clone());
+        model.insert(key.clone(), value);
+    }
+    let mut order: Vec<_> = (0..keys.len()).collect();
+    let mut state = 0xD311_2026_u64;
+    for i in (1..order.len()).rev() {
+        state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        order.swap(i, (state as usize) % (i + 1));
+    }
+    for index in order {
+        let key = &keys[index];
+        assert_eq!(tree.remove(key), model.remove(key));
+        assert_same(&tree, &model);
+    }
+    for (i, key) in keys.iter().enumerate() {
+        let value = (i as u32).to_le_bytes().to_vec();
+        assert_eq!(tree.insert(key.clone(), value.clone()), None);
+        model.insert(key.clone(), value);
+    }
+    assert_same(&tree, &model);
+}

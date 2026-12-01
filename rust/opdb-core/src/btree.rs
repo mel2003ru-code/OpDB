@@ -85,6 +85,18 @@ impl BTree {
         old
     }
 
+    /// Remove a key and return its value, if present.
+    pub fn remove(&mut self, key: &[u8]) -> Option<Vec<u8>> {
+        let removed = self.remove_from(self.root, key);
+        if removed.is_some() {
+            self.len -= 1;
+        }
+        if !self.nodes[self.root].is_leaf() && self.nodes[self.root].entries.is_empty() {
+            self.root = self.nodes[self.root].children[0];
+        }
+        removed
+    }
+
     /// Return all key/value pairs in ascending key order.
     pub fn entries(&self) -> Vec<(Vec<u8>, Vec<u8>)> {
         let mut out = Vec::with_capacity(self.len);
@@ -117,6 +129,141 @@ impl BTree {
         let parent_node = &mut self.nodes[parent];
         parent_node.entries.insert(child_index, median);
         parent_node.children.insert(child_index + 1, right_page);
+    }
+
+    fn remove_from(&mut self, page: usize, key: &[u8]) -> Option<Vec<u8>> {
+        let search = self.nodes[page]
+            .entries
+            .binary_search_by(|(candidate, _)| candidate.as_slice().cmp(key));
+        if let Ok(index) = search {
+            if self.nodes[page].is_leaf() {
+                return Some(self.nodes[page].entries.remove(index).1);
+            }
+            let left = self.nodes[page].children[index];
+            let right = self.nodes[page].children[index + 1];
+            if self.nodes[left].entries.len() >= self.min_degree {
+                let (predecessor_key, predecessor_value) = self.take_max(left);
+                return Some(std::mem::replace(
+                    &mut self.nodes[page].entries[index],
+                    (predecessor_key, predecessor_value),
+                ).1);
+            }
+            if self.nodes[right].entries.len() >= self.min_degree {
+                let (successor_key, successor_value) = self.take_min(right);
+                return Some(std::mem::replace(
+                    &mut self.nodes[page].entries[index],
+                    (successor_key, successor_value),
+                ).1);
+            }
+            self.merge_children(page, index);
+            let merged = self.nodes[page].children[index];
+            return self.remove_from(merged, key);
+        }
+
+        if self.nodes[page].is_leaf() {
+            return None;
+        }
+        let mut child_index = search.unwrap_err();
+        let child = self.nodes[page].children[child_index];
+        if self.nodes[child].entries.len() == self.min_degree - 1 {
+            if child_index > 0 {
+                let left_sibling = self.nodes[page].children[child_index - 1];
+                if self.nodes[left_sibling].entries.len() >= self.min_degree {
+                    self.borrow_from_previous(page, child_index);
+                } else if child_index < self.nodes[page].entries.len() {
+                    let right_sibling = self.nodes[page].children[child_index + 1];
+                    if self.nodes[right_sibling].entries.len() >= self.min_degree {
+                        self.borrow_from_next(page, child_index);
+                    } else {
+                        self.merge_children(page, child_index - 1);
+                        child_index -= 1;
+                    }
+                } else {
+                    self.merge_children(page, child_index - 1);
+                    child_index -= 1;
+                }
+            } else {
+                let right_sibling = self.nodes[page].children[1];
+                if self.nodes[right_sibling].entries.len() >= self.min_degree {
+                    self.borrow_from_next(page, child_index);
+                } else {
+                    self.merge_children(page, child_index);
+                }
+            }
+        }
+        let next_page = self.nodes[page].children[child_index];
+        self.remove_from(next_page, key)
+    }
+
+    fn take_max(&mut self, page: usize) -> (Vec<u8>, Vec<u8>) {
+        if self.nodes[page].is_leaf() {
+            return self.nodes[page].entries.pop().expect("nonempty subtree");
+        }
+        let mut index = self.nodes[page].children.len() - 1;
+        let child = self.nodes[page].children[index];
+        if self.nodes[child].entries.len() == self.min_degree - 1 {
+            let left = self.nodes[page].children[index - 1];
+            if self.nodes[left].entries.len() >= self.min_degree {
+                self.borrow_from_previous(page, index);
+            } else {
+                self.merge_children(page, index - 1);
+                index -= 1;
+            }
+        }
+        let next = self.nodes[page].children[index];
+        self.take_max(next)
+    }
+
+    fn take_min(&mut self, page: usize) -> (Vec<u8>, Vec<u8>) {
+        if self.nodes[page].is_leaf() {
+            return self.nodes[page].entries.remove(0);
+        }
+        let child = self.nodes[page].children[0];
+        if self.nodes[child].entries.len() == self.min_degree - 1 {
+            let right = self.nodes[page].children[1];
+            if self.nodes[right].entries.len() >= self.min_degree {
+                self.borrow_from_next(page, 0);
+            } else {
+                self.merge_children(page, 0);
+            }
+        }
+        let next = self.nodes[page].children[0];
+        self.take_min(next)
+    }
+
+    fn borrow_from_previous(&mut self, parent: usize, child_index: usize) {
+        let left_page = self.nodes[parent].children[child_index - 1];
+        let child_page = self.nodes[parent].children[child_index];
+        let replacement = self.nodes[left_page].entries.pop().expect("lending sibling is nonempty");
+        let separator = std::mem::replace(&mut self.nodes[parent].entries[child_index - 1], replacement);
+        self.nodes[child_page].entries.insert(0, separator);
+        if !self.nodes[left_page].is_leaf() {
+            let moved_child = self.nodes[left_page].children.pop().expect("internal sibling has child");
+            self.nodes[child_page].children.insert(0, moved_child);
+        }
+    }
+
+    fn borrow_from_next(&mut self, parent: usize, child_index: usize) {
+        let child_page = self.nodes[parent].children[child_index];
+        let right_page = self.nodes[parent].children[child_index + 1];
+        let replacement = self.nodes[right_page].entries.remove(0);
+        let separator = std::mem::replace(&mut self.nodes[parent].entries[child_index], replacement);
+        self.nodes[child_page].entries.push(separator);
+        if !self.nodes[right_page].is_leaf() {
+            let moved_child = self.nodes[right_page].children.remove(0);
+            self.nodes[child_page].children.push(moved_child);
+        }
+    }
+
+    fn merge_children(&mut self, parent: usize, separator_index: usize) {
+        let left_page = self.nodes[parent].children[separator_index];
+        let right_page = self.nodes[parent].children.remove(separator_index + 1);
+        let separator = self.nodes[parent].entries.remove(separator_index);
+        let right = std::mem::take(&mut self.nodes[right_page]);
+        let left = &mut self.nodes[left_page];
+        left.entries.push(separator);
+        left.entries.extend(right.entries);
+        left.children.extend(right.children);
     }
 
     fn insert_non_full(&mut self, page: usize, key: Vec<u8>, value: Vec<u8>) -> Option<Vec<u8>> {
