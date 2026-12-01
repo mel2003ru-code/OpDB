@@ -58,3 +58,4 @@ Add an entry to `hypotheses.json` (id `R-<AREA>-NN`, `engine`, `template` under 
 - R-RUST-08: bounded Rust B-tree point/range and update observations versus linear scan; this is not adaptive index selection or a native Lens. See TASK-071.
 - R-RUST-09: dynamic Rust B-tree secondary-index lifecycle model with create/drop/rebuild and per-step oracle checks; test harness only, not an engine optimizer. See TASK-072.
 - R-RUST-10: oracle-checked Rust B-tree lookups drive bounded FIFO/LRU models over synthetic key groups; not a real engine page cache. See TASK-073.
+- R-RUST-11: bounded synthetic phase-change prediction/admission decisions checked against independent prefix recomputation; not an engine optimizer, Reflex control, or SSD prefetch. See TASK-074.
