@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "repository": "mel2003ru-code/OpDB",
+  "channel": "v0.1.0-alpha",
+  "engine": "experimental-rust-lsm",
+  "platform": "linux-x86_64",
+  "prerelease_only": true,
+  "production_deploy": false,
+  "power_loss_qualified": false,
+  "enabled": false,
+  "owner_approved": false,
+  "approval_pr": 0
+}

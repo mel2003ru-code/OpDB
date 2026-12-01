@@ -12,6 +12,15 @@ on:
       - "rust/opdb-core/examples/alpha_kill_worker.rs"
       - "tools/alpha_candidate_qualify.py"
       - "docs/release/**"
+  push:
+    branches: [main]
+    paths:
+      - "rust/opdb-core/**"
+      - "tools/alpha_candidate*.py"
+      - "tools/alpha_release_decision.py"
+      - "docs/release/**"
+      - ".github/workflows/alpha-candidate-dry-run.yml"
+      - ".github/workflows/alpha-release-gate.yml"
   workflow_dispatch:
     inputs:
       candidate_sha:
@@ -28,11 +37,11 @@ concurrency:
 
 jobs:
   dry-run:
-    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     env:
-      CANDIDATE_SHA: ${{ github.event.inputs.candidate_sha || github.event.pull_request.head.sha }}
+      CANDIDATE_SHA: ${{ github.event.inputs.candidate_sha || github.event.pull_request.head.sha || github.sha }}
       CARGO_NET_OFFLINE: "true"
     steps:
       - name: Checkout exact candidate without credentials
