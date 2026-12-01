@@ -36,6 +36,15 @@
     "keys": 64
   },
   {
+    "id": "R-RUST-06",
+    "engine": "rust",
+    "title": "B-tree-backed incremental tenant sums match full independent recomputation through upsert and delete mutations",
+    "template": "research/rust/r_rust_06.rs.tmpl",
+    "test_name": "research_r_rust_06",
+    "ops": 120,
+    "keys": 8
+  },
+  {
     "id": "R-PY-01",
     "engine": "python",
     "title": "The Python numeric Lens equals an independent SQLite/dict oracle on random batches",

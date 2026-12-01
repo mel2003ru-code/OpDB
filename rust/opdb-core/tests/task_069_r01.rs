@@ -1,6 +1,8 @@
 use opdb_core::btree::BTree;
 use std::collections::BTreeMap;
 
+#[path = "../../../research/rust/btree_latency.rs"]
+mod btree_latency;
 #[path = "../../../research/rust/r01_aggregate.rs"]
 mod r01_aggregate;
 
@@ -8,12 +10,12 @@ mod r01_aggregate;
 fn rust_r01_mutations_keep_incremental_sums_equal_to_full_model() {
     let report = r01_aggregate::run(0xA01, 120, 8, false).unwrap();
     assert_eq!(report.steps, 120);
-    assert_eq!(report.aggregate_checks, 960);
+    assert_eq!(report.stats.aggregate_checks, 960);
     assert_eq!(report.scanned.count, 960);
     assert_eq!(report.indexed.count, 960);
     assert_eq!(report.maintenance.count, 120);
-    assert_eq!(report.inserted + report.replaced + report.deleted + report.missing_deletes, 120);
-    assert!(report.oracle_row_checks >= 150 * 120);
+    assert_eq!(report.stats.inserted + report.stats.replaced + report.stats.deleted + report.stats.missing_deletes, 120);
+    assert!(report.stats.oracle_row_checks >= 150 * 120);
     assert!(report.build_ns > 0);
 }
 
