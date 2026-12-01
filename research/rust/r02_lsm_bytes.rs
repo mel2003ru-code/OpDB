@@ -63,7 +63,7 @@ fn payload_bytes(ops: &[Op]) -> u64 {
 }
 
 fn check(db: &Db, model: &Model, checks: &mut usize) -> Result<(), String> {
-    let actual = db.scan_all(b"").map_err(|error| format!("LSM scan failed: {error}"))?;
+    let actual = db.scan_all(b"").map_err(|error| format!("LSM scan failed: {error:?}"))?;
     let expected = model.iter().map(|(k, v)| (k.clone(), v.clone())).collect::<Vec<_>>();
     if actual != expected {
         return Err("R-RUST-07 oracle mismatch: LSM live rows differ from independent BTreeMap".to_owned());
@@ -131,7 +131,7 @@ pub fn run(seed: u64, rows: usize, updates: usize, hot_keys: usize, inject_model
     }
     fs::create_dir(&dir).map_err(|e| format!("cannot create isolated directory: {e}"))?;
     let _cleanup = TempCleanup(dir.clone());
-    let mut db = Db::open(&dir, SyncPolicy::EveryBatch).map_err(|e| e.to_string())?;
+    let mut db = Db::open(&dir, SyncPolicy::EveryBatch).map_err(|e| format!("{e:?}"))?;
     let mut state = seed;
     let mut model = Model::new();
     let mut oracle_checks = 0usize;
@@ -143,39 +143,39 @@ pub fn run(seed: u64, rows: usize, updates: usize, hot_keys: usize, inject_model
         initial.push(Op::Put(k, v));
     }
     let mut submitted = payload_bytes(&initial);
-    db.write_batch(&initial).map_err(|e| e.to_string())?;
+    db.write_batch(&initial).map_err(|e| format!("{e:?}"))?;
     check(&db, &model, &mut oracle_checks)?;
 
     let first_updates = update_ops(&mut state, &mut model, hot_keys, updates);
     submitted = submitted.checked_add(payload_bytes(&first_updates)).ok_or_else(|| "input byte count overflow".to_owned())?;
-    db.write_batch(&first_updates).map_err(|e| e.to_string())?;
+    db.write_batch(&first_updates).map_err(|e| format!("{e:?}"))?;
     if inject_model_fault {
         if let Some(first) = model.get_mut(&key(0)) { first[0] ^= 0x80; }
     }
     check(&db, &model, &mut oracle_checks)?;
     let wal_first = wal_record_bytes(&dir)?;
-    db.flush().map_err(|e| e.to_string())?;
+    db.flush().map_err(|e| format!("{e:?}"))?;
     check(&db, &model, &mut oracle_checks)?;
     let (tables_first, sst_first) = sst_bytes(&dir)?;
     if tables_first != 1 { return Err("expected one SSTable after first flush".to_owned()); }
 
     let second_updates = update_ops(&mut state, &mut model, hot_keys, updates);
     submitted = submitted.checked_add(payload_bytes(&second_updates)).ok_or_else(|| "input byte count overflow".to_owned())?;
-    db.write_batch(&second_updates).map_err(|e| e.to_string())?;
+    db.write_batch(&second_updates).map_err(|e| format!("{e:?}"))?;
     check(&db, &model, &mut oracle_checks)?;
     let wal_second = wal_record_bytes(&dir)?;
-    db.flush().map_err(|e| e.to_string())?;
+    db.flush().map_err(|e| format!("{e:?}"))?;
     check(&db, &model, &mut oracle_checks)?;
     let (tables_second, sst_second_total) = sst_bytes(&dir)?;
     if tables_second != 2 { return Err("expected two SSTables before compaction".to_owned()); }
     let sst_second = sst_second_total.checked_sub(sst_first).ok_or_else(|| "SST byte count regressed".to_owned())?;
-    db.compact().map_err(|e| e.to_string())?;
+    db.compact().map_err(|e| format!("{e:?}"))?;
     check(&db, &model, &mut oracle_checks)?;
     let (tables_compacted, sst_compacted) = sst_bytes(&dir)?;
     if tables_compacted != 1 { return Err("expected one SSTable after compaction".to_owned()); }
-    db.close().map_err(|e| e.to_string())?;
+    db.close().map_err(|e| format!("{e:?}"))?;
     drop(db);
-    let db = Db::open(&dir, SyncPolicy::EveryBatch).map_err(|e| e.to_string())?;
+    let db = Db::open(&dir, SyncPolicy::EveryBatch).map_err(|e| format!("{e:?}"))?;
     check(&db, &model, &mut oracle_checks)?;
     drop(db);
 
