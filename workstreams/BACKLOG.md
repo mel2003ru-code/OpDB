@@ -68,4 +68,5 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-067 Rust B-tree point/range tail-latency probe](TASK-067-rust-btree-latency.md) | M6 | DONE | #204 |
 | [TASK-068 Rust B-tree key deletion](TASK-068-rust-btree-delete.md) | M6 | DONE | #206 |
 | [TASK-069 Rust R01 aggregate maintenance model](TASK-069-rust-r01-aggregate.md) | M6 | DONE | #209 |
-| [TASK-070 Rust R02 logical LSM write-byte probe](TASK-070-rust-r02-logical-write-bytes.md) | M6 | IN_PROGRESS | — |
+| [TASK-070 Rust R02 logical LSM write-byte probe](TASK-070-rust-r02-logical-write-bytes.md) | M6 | DONE | #211 |
+
