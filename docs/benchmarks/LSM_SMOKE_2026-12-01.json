@@ -1,0 +1,172 @@
+{
+  "schema": 1,
+  "commit": "cc9e566a82f5c86459f4b8355c38b3086f5ed6c8",
+  "command": [
+    "/home/runner/work/OpDB/OpDB/experiments/bench/lsm_compare.py",
+    "--sizes",
+    "2000",
+    "--value-bytes",
+    "16",
+    "--runs",
+    "2",
+    "--batch",
+    "1000",
+    "--output",
+    "/tmp/opdb-review-l15-3165/comparison.json"
+  ],
+  "machine": {
+    "python": "3.11.18",
+    "sqlite": "3.46.1",
+    "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+    "cpu_count": 4
+  },
+  "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+  "seed": 1,
+  "runs_per_cell": 2,
+  "protocol_run_count_met": false,
+  "durability_scope": "process kill contract, not power-loss proof",
+  "timing_scope": "batch insert calls including internal flush/compaction; close separate",
+  "languages": {
+    "sqlite": "Python sqlite3",
+    "opdb-lsm": "Rust native"
+  },
+  "maintenance": "SQLite default WAL checkpoint incl. close; LSM 4 MiB estimated flush, compaction at 4 tables, final WAL retained",
+  "runner": "GitHub Actions",
+  "cells": [
+    {
+      "rows": 2000,
+      "value_bytes": 16,
+      "batch": 1000,
+      "digest": "d4ed111f3b18359ef87bf88f8154d5162a2bacb79043ab5f9096ef9f0774f230",
+      "samples": {
+        "sqlite": [
+          {
+            "engine": "sqlite",
+            "rows": 2000,
+            "batch": 1000,
+            "sync": "FULL",
+            "journal_mode": "WAL",
+            "wal_autocheckpoint": 1000,
+            "insert_ms": 3.290928,
+            "close_ms": 0.770805,
+            "verified": true,
+            "round": 0,
+            "order": [
+              "sqlite",
+              "opdb-lsm"
+            ]
+          },
+          {
+            "engine": "sqlite",
+            "rows": 2000,
+            "batch": 1000,
+            "sync": "FULL",
+            "journal_mode": "WAL",
+            "wal_autocheckpoint": 1000,
+            "insert_ms": 2.877704,
+            "close_ms": 0.663376,
+            "verified": true,
+            "round": 1,
+            "order": [
+              "opdb-lsm",
+              "sqlite"
+            ]
+          }
+        ],
+        "opdb-lsm": [
+          {
+            "engine": "opdb-lsm",
+            "rows": 2000,
+            "distinct_keys": 2000,
+            "batch": 1000,
+            "sync": "every_batch",
+            "insert_ms": 1.332669,
+            "close_ms": 0.071466,
+            "verified": true,
+            "round": 0,
+            "order": [
+              "sqlite",
+              "opdb-lsm"
+            ]
+          },
+          {
+            "engine": "opdb-lsm",
+            "rows": 2000,
+            "distinct_keys": 2000,
+            "batch": 1000,
+            "sync": "every_batch",
+            "insert_ms": 1.47444,
+            "close_ms": 0.070595,
+            "verified": true,
+            "round": 1,
+            "order": [
+              "opdb-lsm",
+              "sqlite"
+            ]
+          }
+        ]
+      },
+      "summary": {
+        "sqlite": {
+          "insert": {
+            "runs": [
+              3.290928,
+              2.877704
+            ],
+            "median_ms": 3.0843160000000003,
+            "min_ms": 2.877704,
+            "max_ms": 3.290928
+          },
+          "insert_plus_close": {
+            "runs": [
+              4.061733,
+              3.54108
+            ],
+            "median_ms": 3.8014065,
+            "min_ms": 3.54108,
+            "max_ms": 4.061733
+          }
+        },
+        "opdb-lsm": {
+          "insert": {
+            "runs": [
+              1.332669,
+              1.47444
+            ],
+            "median_ms": 1.4035545,
+            "min_ms": 1.332669,
+            "max_ms": 1.47444
+          },
+          "insert_plus_close": {
+            "runs": [
+              1.4041350000000001,
+              1.545035
+            ],
+            "median_ms": 1.474585,
+            "min_ms": 1.4041350000000001,
+            "max_ms": 1.545035
+          }
+        }
+      }
+    }
+  ],
+  "loadavg_start": [
+    1.17626953125,
+    0.63427734375,
+    0.25439453125
+  ],
+  "disk_free_start": 92754477056,
+  "meminfo_start": [
+    "MemTotal:       16366632 kB",
+    "MemAvailable:   15439712 kB",
+    "SwapFree:        3145724 kB"
+  ],
+  "loadavg_end": [
+    1.17626953125,
+    0.63427734375,
+    0.25439453125
+  ],
+  "complete": true,
+  "protocol_location_met": false,
+  "scope": "bulk_insert only; other workloads not measured"
+}
