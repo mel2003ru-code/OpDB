@@ -1,0 +1,5 @@
+# TASK-059 — Close L07 full-byte SSTable verification gap
+
+Existing TASK-048 corruption regression samples data bytes. Add a separate, bounded complete sweep of a deterministic three-block SSTable. Change no existing tests or disk format.
+
+Acceptance: independently specified binary keys, values, tombstone and empty value; validate three-block fixture; for every byte of the complete file flip one deterministic nonzero bit mask on a copy, require open or full read to reject, and every successful point read to equal the explicit model (including absent keys). Count every offset and both kinds of rejection. Ordinary Python/Rust regression, exact HEAD CI and separate independent probe. Report actual executed counts, not planned counts. The test is single-byte corruption only and is not a power-loss proof.
