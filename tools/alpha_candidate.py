@@ -16,7 +16,9 @@ DIGEST_RE = re.compile(r"[0-9a-f]{64}\Z")
 MAX_BYTES = 100 * 1024 * 1024
 REQUIRED = {"source/LICENSE", "source/README.md",
             "source/rust/opdb-core/Cargo.toml", "bin/lsm_bulk",
-            "bin/alpha_cli", "source/rust/opdb-core/examples/alpha_cli.rs",
+            "bin/alpha_cli", "bin/alpha_kill_worker",
+            "source/rust/opdb-core/examples/alpha_cli.rs",
+            "source/rust/opdb-core/examples/alpha_kill_worker.rs",
             "source/rust/opdb-core/src/alpha_cli.rs"}
 
 
@@ -59,7 +61,7 @@ def inspect_archive(path):
             parts = PurePosixPath(name).parts
             if (not member.isfile() or name in found or name.startswith("/") or
                     any(x in ("..", ".") for x in parts) or
-                    not (name.startswith("source/") or name in ("bin/lsm_bulk", "bin/alpha_cli")) or
+                    not (name.startswith("source/") or name in ("bin/lsm_bulk", "bin/alpha_cli", "bin/alpha_kill_worker")) or
                     member.size > MAX_BYTES or member.mtime != 0 or
                     member.uid != 0 or member.gid != 0):
                 raise ValueError("unsafe archive structure")
@@ -79,7 +81,8 @@ def source_members(root):
     paths = [Path("LICENSE"), Path("README.md"),
              Path("rust/opdb-core/Cargo.toml"),
              Path("rust/opdb-core/examples/lsm_bulk.rs"),
-             Path("rust/opdb-core/examples/alpha_cli.rs")]
+             Path("rust/opdb-core/examples/alpha_cli.rs"),
+             Path("rust/opdb-core/examples/alpha_kill_worker.rs")]
     source_dir = root / "rust/opdb-core/src"
     if not source_dir.is_dir():
         raise ValueError("missing Rust source tree")
@@ -105,6 +108,10 @@ def source_members(root):
     if alpha.is_symlink() or not alpha.is_file():
         raise ValueError("missing compiled alpha CLI")
     members.append(("bin/alpha_cli", alpha.read_bytes(), True))
+    worker = root / "rust/opdb-core/target/release/examples/alpha_kill_worker"
+    if worker.is_symlink() or not worker.is_file():
+        raise ValueError("missing compiled crash-qualification worker")
+    members.append(("bin/alpha_kill_worker", worker.read_bytes(), True))
     return members
 
 
@@ -132,7 +139,7 @@ def pack(root, output, sha):
         "size": archive.stat().st_size, "member_count": count,
         "rustc": subprocess.check_output(["rustc", "--version"], text=True).strip(),
         "kind": "DRY_RUN_ONLY", "publish_authorized": False,
-        "components": ["alpha_cli", "lsm_bulk"],
+        "components": ["alpha_cli", "alpha_kill_worker", "lsm_bulk"],
     }
     (output / "manifest.json").write_text(
         json.dumps(manifest, sort_keys=True, indent=2) + "\n", encoding="utf-8")
@@ -148,7 +155,7 @@ def verify(path, sha):
             record.get("platform") != "linux-x86_64" or
             record.get("kind") != "DRY_RUN_ONLY" or
             record.get("publish_authorized") is not False or
-            record.get("components") != ["alpha_cli", "lsm_bulk"]):
+            record.get("components") != ["alpha_cli", "alpha_kill_worker", "lsm_bulk"]):
         raise ValueError("invalid or unpinned dry-run manifest")
     filename = "opdb-dryrun-" + sha[:12] + ".tar.gz"
     if (record.get("artifact") != filename or
