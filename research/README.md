@@ -46,6 +46,7 @@ Add an entry to `hypotheses.json` (id `R-<AREA>-NN`, `engine`, `template` under 
   holding exactly the contents before that record. An `Ok` with other data is a FAIL. First run: 3670 bytes, 12 header errors,
   2755 `Corrupt`, 903 truncated tails, 0 violations.
 - `R-RUST-04`: B-tree insert/replace, point read and inclusive range scan against an independent `BTreeMap` oracle; maps only to R03/R10.
+- `R-RUST-05`: deterministic B-tree point and inclusive range latency distributions, with oracle validation outside timed sections; maps narrowly to R08 and is not a storage or production benchmark.
 - `R-PY-01`: `NOT_IMPLEMENTED` (Python Lens against an SQLite/dict oracle).
 
 ## Rust Core mapping for R01–R10

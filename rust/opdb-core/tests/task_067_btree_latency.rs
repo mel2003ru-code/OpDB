@@ -2,6 +2,16 @@
 mod btree_latency;
 
 #[test]
+fn percentiles_use_nearest_rank() {
+    let metrics = btree_latency::summarize((1..=100).collect());
+    assert_eq!(metrics.min_ns, 1);
+    assert_eq!(metrics.p50_ns, 50);
+    assert_eq!(metrics.p95_ns, 95);
+    assert_eq!(metrics.p99_ns, 99);
+    assert_eq!(metrics.max_ns, 100);
+}
+
+#[test]
 fn deterministic_read_workload_checks_oracle_and_percentile_shape() {
     let report = btree_latency::run(0x8190, 257, 211, 5);
     assert_eq!(report.point.count, 211);
