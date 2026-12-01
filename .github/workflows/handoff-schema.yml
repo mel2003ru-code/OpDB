@@ -28,3 +28,64 @@ jobs:
       - name: Run Rust core tests
         working-directory: rust/opdb-core
         run: cargo test --offline
+
+  # Separate author/reviewer checkout. The merge-snapshot job above stays unchanged.
+  # Review branches contain only a disposable test, never a production change.
+  verify-exact-head:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Verify exact candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ && "$PR_NUMBER" =~ ^[0-9]+$ ]]
+          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+          test -z "$(git status --porcelain --untracked-files=no)"
+          echo "EXACT_HEAD=$HEAD_SHA"
+          python --version
+          rustc --version
+          cargo --version
+          python -m unittest discover -s tests -p 'test_*.py' -v
+          (cd rust/opdb-core && cargo test --offline)
+          test -z "$(git status --porcelain --untracked-files=no)"
+      - name: Run separately authored review probe when provided
+        shell: bash
+        run: |
+          set -euo pipefail
+          ref="refs/heads/review/pr-${PR_NUMBER}-${HEAD_SHA}"
+          if git ls-remote --exit-code --heads origin "$ref"; then
+            git fetch --no-tags --depth=2 origin "$ref"
+          else
+            rc=$?
+            if [ "$rc" = 2 ]; then
+              echo 'REVIEW_PROBE_NOT_RUN: no review branch; not acceptance evidence'
+              exit 0
+            fi
+            exit "$rc"
+          fi
+          probe=$(git rev-parse FETCH_HEAD)
+          test "$(git rev-list --parents -n 1 "$probe")" = "$probe $HEAD_SHA"
+          path=rust/opdb-core/tests/review_exact_head.rs
+          test "$(git diff --name-status "$HEAD_SHA" "$probe")" = "$(printf 'A\t%s' "$path")"
+          test ! -e "$path"
+          trap 'rm -f -- "$path"' EXIT
+          git show "$probe:$path" > "$path"
+          echo "REVIEW_PROBE_SHA=$probe"
+          sha256sum "$path"
+          (cd rust/opdb-core && cargo test --offline --test review_exact_head -- --nocapture)
+          rm -f -- "$path"
+          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+          test -z "$(git status --porcelain --untracked-files=no)"
+          echo 'REVIEW_PROBE_PASS'
