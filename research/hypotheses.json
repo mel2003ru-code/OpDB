@@ -1,5 +1,14 @@
 [
   {
+    "id": "R-RUST-11",
+    "engine": "rust",
+    "title": "Synthetic phase-change prediction guard matches independent prefix recomputation",
+    "template": "research/rust/r_rust_11.rs.tmpl",
+    "test_name": "research_r_rust_11",
+    "ops": 800,
+    "keys": 64
+  },
+  {
     "id": "R-RUST-10",
     "engine": "rust",
     "title": "Rust B-tree oracle-checked lookups drive test-only FIFO and LRU group-cache models",
