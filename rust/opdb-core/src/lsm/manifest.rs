@@ -45,7 +45,40 @@ fn invalid(msg: &str) -> Error {
     Error::Io(io::Error::new(io::ErrorKind::InvalidInput, msg.to_string()))
 }
 
-/// Atomically replaces the manifest in `dir`.
+/// Sync directory entries before deleting files referenced by an older manifest.
+/// Windows std File::open does not support directory fsync.
+pub(super) fn sync_dir(dir: &Path) -> Result<()> {
+    #[cfg(not(windows))]
+    File::open(dir)?.sync_all()?;
+    #[cfg(windows)]
+    let _ = dir;
+    Ok(())
+}
+
+#[cfg(test)]
+std::thread_local! {
+    static FAIL_MANIFEST_AT: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+pub(super) fn inject_manifest_error_once(after_rename: bool) {
+    FAIL_MANIFEST_AT.with(|p| p.set(Some(after_rename)));
+}
+
+#[cfg(test)]
+fn manifest_failpoint(after_rename: bool) -> Result<()> {
+    FAIL_MANIFEST_AT.with(|p| {
+        if p.get() == Some(after_rename) {
+            p.set(None);
+            Err(io::Error::new(io::ErrorKind::Other, "injected manifest I/O error").into())
+        } else {
+            Ok(())
+        }
+    })
+}
+
+/// Atomically replaces the manifest. On error the rename may already have
+/// happened: callers must retain old and new files, stop writing and reopen.
 pub fn write_manifest(dir: impl AsRef<Path>, entries: &[ManifestEntry]) -> Result<()> {
     let dir = dir.as_ref();
     let bytes = encode(entries)?;
@@ -54,18 +87,20 @@ pub fn write_manifest(dir: impl AsRef<Path>, entries: &[ManifestEntry]) -> Resul
         let mut f = OpenOptions::new().write(true).create(true).truncate(true).open(&tmp)?;
         f.write_all(&bytes)?;
         f.sync_all()?;
+        // Persist the new SSTable directory entry before referencing it.
+        sync_dir(dir)?;
+        #[cfg(test)]
+        manifest_failpoint(false)?;
         fs::rename(&tmp, dir.join(MANIFEST_NAME))?;
+        #[cfg(test)]
+        manifest_failpoint(true)?;
+        sync_dir(dir)?;
         Ok(())
     })();
     if result.is_err() {
         let _ = fs::remove_file(&tmp);
     }
-    result?;
-    // Make the rename itself durable. Not every platform can fsync a directory; ignore that case.
-    if let Ok(d) = File::open(dir) {
-        let _ = d.sync_all();
-    }
-    Ok(())
+    result
 }
 
 /// Reads the manifest; a missing file is an empty list. Damage is an error, never a silently different list.

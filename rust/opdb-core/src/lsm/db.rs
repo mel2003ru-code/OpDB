@@ -8,7 +8,7 @@
 //! Files in the directory: `MANIFEST`, `sst-<seq>.sst`, `wal-<seq>.log` (seq is 8 digits). A table is
 //! flushed from the WAL segment with the same seq; segments with seq <= the newest table's seq are obsolete.
 
-use super::manifest::{read_manifest, write_manifest, ManifestEntry};
+use super::manifest::{read_manifest, sync_dir, write_manifest, ManifestEntry};
 use super::memtable::Memtable;
 use super::sstable::{write_sstable, Entry, SsTable};
 use super::wal::{read_wal, repair_wal, WalWriter, WAL_HEADER_LEN, WAL_MAGIC};
@@ -64,6 +64,9 @@ impl Db {
             let table = SsTable::open(dir.join(&entry.name))?;
             tables.push((entry, table));
         }
+        // Persist the currently visible manifest before cleanup. On failure,
+        // retain all files for a later recovery attempt.
+        sync_dir(&dir)?;
         // Live WAL segments: newer than the last flush, replayed oldest first.
         let mut live: Vec<u64> = Vec::new();
         for item in fs::read_dir(&dir)? {
@@ -118,6 +121,7 @@ impl Db {
                 return Err(Error::Corrupt { offset });
             }
         }
+        sync_dir(&dir)?;
         Ok(Db { dir, policy, mem, wal, wal_path, wal_seq, tables, torn, closed: false, compact_at: None })
     }
 
@@ -181,12 +185,16 @@ impl Db {
         let mut listed: Vec<ManifestEntry> = self.tables.iter().map(|(e, _)| e.clone()).collect();
         listed.push(entry.clone());
         if let Err(e) = write_manifest(&self.dir, &listed) {
-            let _ = fs::remove_file(self.dir.join(&name));
+            // The new manifest may already be visible. Never delete its table
+            // or the previous WAL on an uncertain publication result.
+            self.closed = true;
+            self.wal = None;
             return Err(e);
         }
         let after = (|| -> Result<(WalWriter, SsTable)> {
             let table = SsTable::open(self.dir.join(&name))?;
             let new_wal = WalWriter::create(self.dir.join(wal_name(seq + 1)), self.policy)?;
+            sync_dir(&self.dir)?;
             Ok((new_wal, table))
         })();
         let (new_wal, table) = match after {
@@ -232,6 +240,20 @@ impl Db {
         let seq = self.tables.iter().map(|(e, _)| e.seq).max().unwrap_or(0);
         let mut listed = Vec::new();
         let mut new_table = None;
+        if live.is_empty() {
+            // An empty manifest cannot retain the flushed sequence watermark.
+            // Retire every obsolete WAL durably while the old manifest still
+            // protects the data, before publishing an empty manifest.
+            for item in fs::read_dir(&self.dir)? {
+                let item = item?;
+                if item.file_name().to_str().and_then(wal_seq_of)
+                    .map_or(false, |n| n <= seq)
+                {
+                    fs::remove_file(item.path())?;
+                }
+            }
+            sync_dir(&self.dir)?;
+        }
         if !live.is_empty() {
             let name = format!("sst-{seq:08}-c.sst");
             let entries: Vec<Entry> = live.into_iter().map(|(k, v)| (k, Some(v))).collect();
@@ -241,9 +263,9 @@ impl Db {
             new_table = Some(entry);
         }
         if let Err(e) = write_manifest(&self.dir, &listed) {
-            if let Some(entry) = &new_table {
-                let _ = fs::remove_file(self.dir.join(&entry.name));
-            }
+            // Both the old and new table sets are needed until reopen.
+            self.closed = true;
+            self.wal = None;
             return Err(e);
         }
         let opened = match &new_table {
@@ -326,4 +348,143 @@ impl Db {
         self.closed = true;
         Ok(())
     }
+}
+
+#[cfg(test)]
+mod durability_regressions {
+    use super::*;
+    use super::super::manifest::inject_manifest_error_once;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    struct Temp(PathBuf);
+    impl Temp {
+        fn new() -> Self {
+            let p = std::env::temp_dir().join(format!(
+                "opdb-manifest-fault-{}-{}", std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)));
+            fs::create_dir(&p).unwrap();
+            Self(p)
+        }
+    }
+    impl Drop for Temp {
+        fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+    }
+
+    #[test]
+    fn flush_publication_error_preserves_both_versions() {
+        for after in [false, true] {
+            let dir = Temp::new();
+            let mut db = Db::open(&dir.0, SyncPolicy::EveryBatch).unwrap();
+            db.put(b"a", b"first").unwrap();
+            db.put(b"b", b"second").unwrap();
+            inject_manifest_error_once(after);
+            assert!(matches!(db.flush(), Err(Error::Io(_))));
+            assert!(matches!(db.put(b"x", b"unsafe"), Err(Error::Closed)));
+            assert!(dir.0.join("wal-00000001.log").exists());
+            assert!(dir.0.join("sst-00000001.sst").exists());
+            drop(db);
+            let mut db = Db::open(&dir.0, SyncPolicy::EveryBatch).unwrap();
+            assert_eq!(db.table_count(), if after { 1 } else { 0 });
+            assert_eq!(db.try_get(b"a").unwrap(), Some(b"first".to_vec()));
+            assert_eq!(db.try_get(b"b").unwrap(), Some(b"second".to_vec()));
+            assert_eq!(db.try_get(b"x").unwrap(), None);
+            db.put(b"c", b"third").unwrap();
+            db.close().unwrap();
+            drop(db);
+            let db = Db::open(&dir.0, SyncPolicy::EveryBatch).unwrap();
+            assert_eq!(db.try_get(b"c").unwrap(), Some(b"third".to_vec()));
+        }
+    }
+
+    #[test]
+    fn compaction_publication_error_preserves_old_and_new_tables() {
+        for after in [false, true] {
+            let dir = Temp::new();
+            let mut db = Db::open(&dir.0, SyncPolicy::EveryBatch).unwrap();
+            db.put(b"a", b"old").unwrap();
+            db.put(b"b", b"kept").unwrap();
+            db.flush().unwrap();
+            db.put(b"a", b"new").unwrap();
+            db.flush().unwrap();
+            db.put(b"c", b"in WAL").unwrap();
+            inject_manifest_error_once(after);
+            assert!(matches!(db.compact(), Err(Error::Io(_))));
+            assert!(matches!(db.put(b"x", b"unsafe"), Err(Error::Closed)));
+            for name in ["sst-00000001.sst", "sst-00000002.sst",
+                         "sst-00000002-c.sst", "wal-00000003.log"] {
+                assert!(dir.0.join(name).exists(), "missing {name}");
+            }
+            drop(db);
+            let mut db = Db::open(&dir.0, SyncPolicy::EveryBatch).unwrap();
+            assert_eq!(db.table_count(), if after { 1 } else { 2 });
+            assert_eq!(db.try_get(b"a").unwrap(), Some(b"new".to_vec()));
+            assert_eq!(db.try_get(b"b").unwrap(), Some(b"kept".to_vec()));
+            assert_eq!(db.try_get(b"c").unwrap(), Some(b"in WAL".to_vec()));
+            assert_eq!(db.try_get(b"x").unwrap(), None);
+            db.put(b"d", b"later").unwrap();
+            db.close().unwrap();
+            drop(db);
+            let db = Db::open(&dir.0, SyncPolicy::EveryBatch).unwrap();
+            assert_eq!(db.try_get(b"d").unwrap(), Some(b"later".to_vec()));
+        }
+    }
+    #[test]
+    fn empty_manifest_never_resurrects_obsolete_wal() {
+        for after in [false, true] {
+            let dir = Temp::new();
+            let mut db = Db::open(&dir.0, SyncPolicy::EveryBatch).unwrap();
+            db.put(b"deleted", b"old value").unwrap();
+            let old_wal = dir.0.join("wal-00000001.log");
+            let saved = fs::read(&old_wal).unwrap();
+            db.flush().unwrap();
+            db.delete(b"deleted").unwrap();
+            db.flush().unwrap();
+            db.put(b"live", b"current WAL").unwrap();
+
+            // Simulate an obsolete WAL left by an earlier failed unlink.
+            fs::write(&old_wal, saved).unwrap();
+            inject_manifest_error_once(after);
+            assert!(matches!(db.compact(), Err(Error::Io(_))));
+            assert!(!old_wal.exists());
+            assert!(dir.0.join("wal-00000003.log").exists());
+            drop(db);
+
+            let mut db = Db::open(&dir.0, SyncPolicy::EveryBatch).unwrap();
+            assert_eq!(db.table_count(), if after { 0 } else { 2 });
+            assert_eq!(db.try_get(b"deleted").unwrap(), None);
+            assert_eq!(db.try_get(b"live").unwrap(), Some(b"current WAL".to_vec()));
+            db.put(b"later", b"ok").unwrap();
+            db.close().unwrap();
+            drop(db);
+            let db = Db::open(&dir.0, SyncPolicy::EveryBatch).unwrap();
+            assert_eq!(db.try_get(b"deleted").unwrap(), None);
+            assert_eq!(db.try_get(b"later").unwrap(), Some(b"ok".to_vec()));
+        }
+    }
+
+    #[test]
+    fn empty_compaction_does_not_publish_when_obsolete_wal_cleanup_fails() {
+        let dir = Temp::new();
+        let mut db = Db::open(&dir.0, SyncPolicy::EveryBatch).unwrap();
+        db.put(b"deleted", b"old value").unwrap();
+        db.flush().unwrap();
+        db.delete(b"deleted").unwrap();
+        db.flush().unwrap();
+        let old_wal = dir.0.join("wal-00000001.log");
+        // A directory at an obsolete WAL path forces remove_file to fail.
+        fs::create_dir(&old_wal).unwrap();
+        let original_manifest = fs::read(dir.0.join("MANIFEST")).unwrap();
+        assert!(matches!(db.compact(), Err(Error::Io(_))));
+        assert_eq!(fs::read(dir.0.join("MANIFEST")).unwrap(), original_manifest);
+        assert_eq!(db.table_count(), 2);
+        assert_eq!(db.try_get(b"deleted").unwrap(), None);
+        fs::remove_dir(&old_wal).unwrap();
+        db.compact().unwrap();
+        assert_eq!(db.table_count(), 0);
+        drop(db);
+        let db = Db::open(&dir.0, SyncPolicy::EveryBatch).unwrap();
+        assert_eq!(db.try_get(b"deleted").unwrap(), None);
+    }
+
 }
