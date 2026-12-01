@@ -40,7 +40,7 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-038 M5 benchmark: transactions, rollback, crash recovery](TASK-038-m5-bench-transactions.md) | M5 | DONE | hand-written |
 | [TASK-039 M5 publish the first benchmark table (manual run on VPS1)](TASK-039-m5-publish-first-benchmark.md) | M5 | WAITING (manual; TASK-035..038 are merged, run when VPS1 is quiet) | — |
 | [TASK-040 M6 Rust LSM implementation tasks L01..L15 (see docs/LSM_DESIGN.md)](TASK-040-m6-rust-lsm-tasks.md) | M6 | WAITING | modules in rust/opdb-core/src/lsm; sandbox and controller allow them |
-| [TASK-041 M6 stage 2: paged B-tree design](TASK-041-m6-btree-design.md) | M6 | WAITING (needs the first LSM benchmark) | — |
+| [TASK-041 M6 stage 2: paged B-tree design](TASK-041-m6-btree-design.md) | M6 | DONE | #200 |
 | [TASK-042 M6 Rust LSM L01: module skeleton and sync policy](workstreams\TASK-042-m6-lsm-l01-skeleton.md) | M6 | DONE | #146 |
 | [TASK-043 M6 Rust LSM L02: memtable](workstreams\TASK-043-m6-lsm-l02-memtable.md) | M6 | DONE | hand-written |
 | [TASK-044 M6 Rust LSM L03: WAL writer](workstreams\TASK-044-m6-lsm-l03-wal-writer.md) | M6 | DONE | hand-written |
@@ -62,3 +62,4 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-054 M6 Rust LSM L14: kill test under EveryBatch](workstreams\TASK-054-m6-lsm-l14-kill-test.md) | M6 | DONE | #197 |
 | [TASK-055 M6 Rust LSM L15: bulk-insert example for the benchmark](workstreams\TASK-055-m6-lsm-l15-bulk-example.md) | M6 | DONE | #198 |
 | [TASK-063 M6 LSM bulk benchmark publication](TASK-063-m6-lsm-benchmark-publication.md) | M6 | DONE | #199 |
+| [TASK-064 M6 Rust B-tree logical page core](TASK-064-m6-btree-page-core.md) | M6 | READY | — |
