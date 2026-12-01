@@ -64,4 +64,5 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-063 M6 LSM bulk benchmark publication](TASK-063-m6-lsm-benchmark-publication.md) | M6 | DONE | #199 |
 | [TASK-064 M6 Rust B-tree logical page core](TASK-064-m6-btree-page-core.md) | M6 | DONE | #201 |
 | [TASK-065 M6 Rust B-tree bounded range scan](TASK-065-m6-btree-range.md) | M6 | DONE | #202 |
-| [TASK-066 Rust Core research adapter for ordered-key model](TASK-066-rust-research-transfer.md) | M6 | IN_PROGRESS | — |
+| [TASK-066 Rust Core research adapter for ordered-key model](TASK-066-rust-research-transfer.md) | M6 | DONE | #203 |
+| [TASK-067 Rust B-tree point/range tail-latency probe](TASK-067-rust-btree-latency.md) | M6 | IN_PROGRESS | — |
