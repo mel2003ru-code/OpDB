@@ -154,7 +154,58 @@ fn u64_at(b: &[u8], at: usize) -> u64 {
     u64::from_le_bytes(b[at..at + 8].try_into().unwrap())
 }
 
+/// A block cursor with a lower bound known from the index before disk I/O.
+pub(super) struct PrefixCursor<'a> {
+    table: &'a SsTable,
+    prefix: &'a [u8],
+    next_block: usize,
+    entries: std::vec::IntoIter<Entry>,
+}
+
+impl PrefixCursor<'_> {
+    pub(super) fn lower_bound(&self) -> Option<&[u8]> {
+        if let Some((key, _)) = self.entries.as_slice().first() {
+            return key.starts_with(self.prefix).then_some(key.as_slice());
+        }
+        let index = self.table.index.get(self.next_block)?;
+        let key = index.first_key.as_slice();
+        if key > self.prefix && !key.starts_with(self.prefix) {
+            return None;
+        }
+        Some(key.max(self.prefix))
+    }
+
+    pub(super) fn has_entry(&self) -> bool {
+        !self.entries.as_slice().is_empty()
+    }
+
+    /// Materialize at most one block. The merge recomputes its minimum
+    /// after every such read rather than speculatively reading later blocks.
+    pub(super) fn prepare_one_block(&mut self) -> Result<()> {
+        if self.has_entry() || self.lower_bound().is_none() {
+            return Ok(());
+        }
+        let block = self.table.read_block(self.next_block)?;
+        self.next_block += 1;
+        self.entries = block.into_iter()
+            .skip_while(|(k, _)| k.as_slice() < self.prefix)
+            .collect::<Vec<_>>().into_iter();
+        Ok(())
+    }
+
+    pub(super) fn pop_entry(&mut self) -> Option<Entry> {
+        self.entries.next()
+    }
+}
+
 impl SsTable {
+    pub(super) fn prefix_cursor<'a>(&'a self, prefix: &'a [u8]) -> PrefixCursor<'a> {
+        let start = self.index.partition_point(|e| e.first_key.as_slice() <= prefix)
+            .saturating_sub(1);
+        PrefixCursor { table: self, prefix, next_block: start,
+            entries: Vec::new().into_iter() }
+    }
+
     /// Reads and verifies the footer and the index block.
     pub fn open(path: impl AsRef<Path>) -> Result<SsTable> {
         let mut file = File::open(path.as_ref())?;
