@@ -15,8 +15,9 @@ pub fn verify_reachable(
     manifest: RootManifest,
 ) -> Result<usize, ManifestError> {
     let mut seen = HashSet::new();
-    let mut pending = vec![(manifest.root_id, None::<Vec<u8>>, None::<Vec<u8>>)];
-    while let Some((id, lower, upper)) = pending.pop() {
+    let mut leaf_depth = None::<usize>;
+    let mut pending = vec![(manifest.root_id, None::<Vec<u8>>, None::<Vec<u8>>, 0usize)];
+    while let Some((id, lower, upper, depth)) = pending.pop() {
         if !seen.insert(id) {
             return Err(ManifestError::InvalidGraph {
                 page_id: id, reason: "cycle or shared child",
@@ -39,7 +40,22 @@ pub fn verify_reachable(
                 });
             }
         }
-        if !page.children.is_empty() {
+        if page.children.is_empty() {
+            if depth > 0 && page.entries.is_empty() {
+                return Err(ManifestError::InvalidGraph {
+                    page_id: id, reason: "empty non-root leaf",
+                });
+            }
+            if let Some(expected) = leaf_depth {
+                if depth != expected {
+                    return Err(ManifestError::InvalidGraph {
+                        page_id: id, reason: "unequal leaf depths",
+                    });
+                }
+            } else {
+                leaf_depth = Some(depth);
+            }
+        } else {
             for (i, &child) in page.children.iter().enumerate() {
                 let lo = if i == 0 {
                     lower.clone()
@@ -51,7 +67,7 @@ pub fn verify_reachable(
                 } else {
                     Some(page.entries[i].0.clone())
                 };
-                pending.push((child, lo, hi));
+                pending.push((child, lo, hi, depth + 1));
             }
         }
     }

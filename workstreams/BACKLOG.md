@@ -28,8 +28,8 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-077 Rust B-tree 4096-byte disk page codec](TASK-077-m6-btree-page-codec.md) | M6 | DONE | #224 |
 | [TASK-078 Rust B-tree append-only disk page storage](TASK-078-m6-btree-disk-pages.md) | M6 | DONE | #238 |
 | [TASK-079 Rust B-tree atomic root publication](TASK-079-m6-btree-manifest.md) | M6 | DONE | #240 |
-| [TASK-080 Rust B-tree validated crash recovery](TASK-080-m6-btree-recovery.md) | M6 | IN_PROGRESS | — |
-| [TASK-081 Rust B-tree persistent operations](TASK-081-m6-btree-persistent-ops.md) | M6 | READY | — |
+| [TASK-080 Rust B-tree validated crash recovery](TASK-080-m6-btree-recovery.md) | M6 | DONE | #241 |
+| [TASK-081 Rust B-tree persistent operations](TASK-081-m6-btree-persistent-ops.md) | M6 | IN_PROGRESS | — |
 | [TASK-082 Rust B-tree vs SQLite benchmark](TASK-082-m6-btree-sqlite-benchmark.md) | M6 | READY | — |
 | [TASK-027 M3 damaged stored Lens metadata is detected at open and rebuilt](TASK-027-m3-stored-lens-damage.md) | M3 | READY | — |
 | [TASK-028 M6 Rust: encode and decode a write batch](TASK-028-m6-rust-batch-codec.md) | M6 | DONE | #121 |
