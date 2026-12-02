@@ -63,6 +63,7 @@ fn task_084_release_profile_fifteen_paired_btree_sqlite_measurements() {
         .arg("--rows").arg("48")
         .arg("--batch").arg("12")
         .arg("--seed").arg("82021")
+        .arg("--value-sizes").arg("16").arg("256")
         .output().expect("python3 with sqlite3 required for TASK-084");
     assert!(output.status.success(),
         "TASK-084 release benchmark failed\nstdout:\n{}\nstderr:\n{}",
