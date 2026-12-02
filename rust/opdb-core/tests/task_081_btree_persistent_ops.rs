@@ -1,6 +1,7 @@
 #![cfg(unix)]
 use opdb_core::btree_persistent::{Mutation, PersistentBTree, PersistentError};
-use opdb_core::btree_manifest::CommitBoundary;
+use opdb_core::btree_manifest::{CommitBoundary, ManifestError, RootPublisher};
+use opdb_core::btree_disk::DiskPage;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Seek, SeekFrom, Write};
@@ -216,4 +217,40 @@ fn subprocess_sigkill_during_batch_keeps_previously_acknowledged_values() {
     let mut db = PersistentBTree::open(f.pages(), f.root()).unwrap();
     assert_eq!(db.get(&[1]).unwrap(), Some(vec![11]));
     assert_eq!(db.get(&[2]).unwrap(), None);
+}
+
+
+#[test]
+fn reopen_rejects_tree_with_unequal_leaf_depths() {
+    let f = Fixture::new();
+    let mut store = RootPublisher::create(f.pages(), f.root()).unwrap();
+    let left = store.allocate_page_id().unwrap();
+    let inner_left = store.allocate_page_id().unwrap();
+    let inner_right = store.allocate_page_id().unwrap();
+    let internal = store.allocate_page_id().unwrap();
+    let root = store.allocate_page_id().unwrap();
+    let leaf = |id, key: &[u8]| DiskPage {
+        id, generation: 1,
+        entries: vec![(key.to_vec(), vec![1])],
+        children: vec![],
+    };
+    let inner = DiskPage {
+        id: internal, generation: 1,
+        entries: vec![(b"t".to_vec(), vec![1])],
+        children: vec![inner_left, inner_right],
+    };
+    let top = DiskPage {
+        id: root, generation: 1,
+        entries: vec![(b"m".to_vec(), vec![1])],
+        children: vec![left, internal],
+    };
+    store.publish(&[
+        leaf(left, b"a"), leaf(inner_left, b"s"), leaf(inner_right, b"z"),
+        inner, top,
+    ], root).unwrap();
+    drop(store);
+    assert!(matches!(
+        RootPublisher::open(f.pages(), f.root()),
+        Err(ManifestError::InvalidGraph { .. })
+    ));
 }
