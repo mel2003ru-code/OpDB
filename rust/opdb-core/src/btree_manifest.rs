@@ -4,7 +4,7 @@
 
 use crate::btree_disk::{self, DiskPage, PageStore, PageStoreError};
 use std::collections::HashSet;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -40,6 +40,7 @@ pub enum ManifestError {
     Checksum,
     Malformed,
     UnsupportedPlatform,
+    Busy,
     GenerationExhausted,
     /// No more writes after an uncertain I/O or publication outcome.
     Failed,
@@ -98,6 +99,20 @@ fn parent(path: &Path) -> &Path {
     path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."))
 }
 
+// Lock an inode that survives manifest atomic replacement. Locking the
+// manifest itself would be wrong because rename swaps the locked inode.
+fn lock_manifest(path: &Path) -> Result<File, ManifestError> {
+    let mut name = path.file_name().ok_or(ManifestError::Malformed)?.to_os_string();
+    name.push(".lock");
+    let file = OpenOptions::new().read(true).write(true)
+        .create(true).open(parent(path).join(name))?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(TryLockError::WouldBlock) => Err(ManifestError::Busy),
+        Err(TryLockError::Error(e)) => Err(ManifestError::Io(e)),
+    }
+}
+
 #[cfg(unix)]
 fn sync_directory(path: &Path) -> Result<(), ManifestError> {
     File::open(path)?.sync_all()?;
@@ -114,6 +129,7 @@ fn sync_directory(_path: &Path) -> Result<(), ManifestError> {
 /// pages file. A successful publish acknowledges an EveryBatch transaction.
 pub struct RootPublisher {
     pages: PageStore,
+    _owner_lock: File,
     manifest_path: PathBuf,
     committed: Option<RootManifest>,
     failed: bool,
@@ -132,11 +148,16 @@ impl RootPublisher {
             || manifest_path.file_name().is_none() {
             return Err(ManifestError::Malformed);
         }
-        if fs::symlink_metadata(manifest_path).is_ok() {
-            return Err(ManifestError::Io(io::Error::new(io::ErrorKind::AlreadyExists, "manifest exists")));
+        let owner_lock = lock_manifest(manifest_path)?;
+        match fs::symlink_metadata(manifest_path) {
+            Ok(_) => return Err(ManifestError::Io(io::Error::new(
+                io::ErrorKind::AlreadyExists, "manifest exists"
+            ))),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+            Err(e) => return Err(ManifestError::Io(e)),
         }
         let pages = PageStore::create(page_path)?;
-        Ok(Self { pages, manifest_path: manifest_path.to_path_buf(), committed: None, failed: false })
+        Ok(Self { pages, _owner_lock: owner_lock, manifest_path: manifest_path.to_path_buf(), committed: None, failed: false })
     }
 
     /// Reopen only an existing, structurally valid committed root. TASK-080
@@ -150,6 +171,7 @@ impl RootPublisher {
             || manifest_path.file_name().is_none() {
             return Err(ManifestError::Malformed);
         }
+        let owner_lock = lock_manifest(manifest_path)?;
         let mut pages = PageStore::open(page_path)?;
         let mut data = Vec::new();
         File::open(manifest_path)?.read_to_end(&mut data)?;
@@ -157,7 +179,7 @@ impl RootPublisher {
         let root = pages.read_page(manifest.root_id)?;
         if root.generation != manifest.generation { return Err(ManifestError::Malformed); }
         Ok(Self {
-            pages, manifest_path: manifest_path.to_path_buf(),
+            pages, _owner_lock: owner_lock, manifest_path: manifest_path.to_path_buf(),
             committed: Some(manifest), failed: false,
         })
     }
