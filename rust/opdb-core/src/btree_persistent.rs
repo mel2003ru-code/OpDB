@@ -110,6 +110,47 @@ impl PersistentBTree {
         Ok(entries)
     }
 
+    /// Traverse only subtrees whose key intervals overlap the requested range.
+    /// The committed tree is fully validated on open; visited pages are still
+    /// read with their checksums verified on every access. No caching is used,
+    /// preserving fail-closed detection of externally damaged visited pages.
+    fn walk_range(
+        &mut self, id: u64, lower: Option<&[u8]>, upper: Option<&[u8]>,
+        out: &mut Vec<(Vec<u8>, Vec<u8>)>,
+    ) -> Result<()> {
+        let page = self.read_page(id)?;
+        for i in 0..page.entries.len() {
+            if !page.children.is_empty() {
+                // Child i contains keys strictly between separators i-1 and i.
+                let overlaps = lower.is_none_or(|lo| page.entries[i].0.as_slice() > lo)
+                    && upper.is_none_or(|hi| i == 0
+                        || page.entries[i - 1].0.as_slice() < hi);
+                if overlaps {
+                    self.walk_range(page.children[i], lower, upper, out)?;
+                }
+            }
+            let (key, value) = &page.entries[i];
+            if lower.is_none_or(|lo| key.as_slice() >= lo)
+                && upper.is_none_or(|hi| key.as_slice() <= hi)
+            {
+                out.push((key.clone(), value.clone()));
+            }
+            if upper.is_some_and(|hi| key.as_slice() >= hi) {
+                return Ok(());
+            }
+        }
+        if let Some(&last_child) = page.children.last() {
+            // The final child contains keys strictly greater than the last key.
+            let overlaps = page.entries.last().is_none_or(|(key, _)| {
+                upper.is_none_or(|hi| key.as_slice() < hi)
+            });
+            if overlaps {
+                self.walk_range(last_child, lower, upper, out)?;
+            }
+        }
+        Ok(())
+    }
+
     pub fn range(
         &mut self, lower: Option<&[u8]>, upper: Option<&[u8]>,
     ) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
@@ -117,10 +158,10 @@ impl PersistentBTree {
         if matches!((lower, upper), (Some(a), Some(b)) if a > b) {
             return Ok(Vec::new());
         }
-        Ok(self.entries()?.into_iter().filter(|(k, _)| {
-            lower.is_none_or(|a| k.as_slice() >= a)
-                && upper.is_none_or(|b| k.as_slice() <= b)
-        }).collect())
+        let root = self.publisher.root().expect("published root").root_id;
+        let mut results = Vec::new();
+        self.walk_range(root, lower, upper, &mut results)?;
+        Ok(results)
     }
 
     pub fn put(&mut self, key: Vec<u8>, value: Vec<u8>) -> Result<Option<Vec<u8>>> {
