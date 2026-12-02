@@ -176,3 +176,25 @@ fn medium_record_batch_fails_closed_before_rename_and_reopens_prior_root() {
         assert_eq!(reopened.get(&[i]).unwrap(), None);
     }
 }
+
+
+#[test]
+fn uneven_record_sizes_split_at_real_byte_boundaries() {
+    // Regression from independent review: equal-count planning chooses
+    // left [3000, 1900] and refuses the batch, whereas left [3000],
+    // separator [1900], right [0, 40] is an ordinary balanced v0 tree.
+    let f = Fixture::new();
+    let mut store = PersistentBTree::create(f.pages(), f.manifest()).unwrap();
+    let model: BTreeMap<Vec<u8>, Vec<u8>> = [
+        (vec![1], vec![1; 3000]),
+        (vec![2], vec![2; 1900]),
+        (vec![3], Vec::new()),
+        (vec![4], vec![4; 40]),
+    ].into_iter().collect();
+    let ops: Vec<_> = model.iter()
+        .map(|(k, v)| Mutation::Put(k.clone(), v.clone())).collect();
+    assert_eq!(store.batch(&ops).unwrap(), model.len());
+    drop(store);
+    let mut reopened = PersistentBTree::open(f.pages(), f.manifest()).unwrap();
+    verify(&mut reopened, &model);
+}
