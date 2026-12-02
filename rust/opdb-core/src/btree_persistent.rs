@@ -189,6 +189,13 @@ impl PersistentBTree {
             .ok_or(PersistentError::Storage(ManifestError::GenerationExhausted))?;
         let mut pages = Vec::new();
         let root = Self::build(&mut self.publisher, &entries, generation, &mut pages)?;
+        if let Err(error) = self.publisher.publish_with_hook(&pages, root, hook) {
+            self.poisoned = true;
+            return Err(PersistentError::Storage(error));
+        }
+        Ok(entries.len())
+    }
+
     /// Build a balanced on-disk B-tree with 4096-byte-checked layouts.
     /// Key count alone is insufficient: eight records may each fit alone but
     /// overflow one leaf. Plan *before* allocating page IDs; if a candidate
