@@ -198,3 +198,17 @@ fn invalid_generation_or_missing_root_does_not_publish() {
     assert!(!f.manifest().exists());
     db.publish(&[page.clone()], page.id).unwrap();
 }
+
+
+#[test]
+fn separate_page_files_cannot_concurrently_publish_the_same_manifest() {
+    let f = Fixture::new();
+    let first = RootPublisher::create(f.pages(), f.manifest()).unwrap();
+    let contender = RootPublisher::create(f.0.join("other-pages"), f.manifest());
+    assert!(matches!(contender, Err(ManifestError::Busy)));
+    drop(first);
+    // Previous owner dropped, manifest still absent: a new owner can open.
+    // The original page path already exists, so it cannot be re-created.
+    let contender = RootPublisher::create(f.0.join("other-pages"), f.manifest());
+    assert!(contender.is_ok());
+}
