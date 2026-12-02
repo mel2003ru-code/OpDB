@@ -1,0 +1,59 @@
+//! Validate the entire published B-tree graph before admitting a reopened
+//! root. A damaged or missing committed page is never silently discarded.
+//! Orphan pages are not traversed; PageStore::open still validates their
+//! encoded bytes conservatively before constructing its ID map.
+
+use crate::btree_disk::PageStore;
+use crate::btree_manifest::{ManifestError, RootManifest};
+use std::collections::HashSet;
+
+/// Returns the number of unique pages reachable from the published root.
+/// Enforces tree topology, page generations and strict separator ranges.
+/// This deliberately does not implement B-tree operations or repair pages.
+pub fn verify_reachable(
+    pages: &mut PageStore,
+    manifest: RootManifest,
+) -> Result<usize, ManifestError> {
+    let mut seen = HashSet::new();
+    let mut pending = vec![(manifest.root_id, None::<Vec<u8>>, None::<Vec<u8>>)];
+    while let Some((id, lower, upper)) = pending.pop() {
+        if !seen.insert(id) {
+            return Err(ManifestError::InvalidGraph {
+                page_id: id, reason: "cycle or shared child",
+            });
+        }
+        let page = pages.read_page(id)?;
+        if page.generation > manifest.generation
+            || (id == manifest.root_id && page.generation != manifest.generation)
+        {
+            return Err(ManifestError::InvalidGraph {
+                page_id: id, reason: "generation newer than published root",
+            });
+        }
+        for (key, _) in &page.entries {
+            if lower.as_ref().is_some_and(|lo| key <= lo)
+                || upper.as_ref().is_some_and(|hi| key >= hi)
+            {
+                return Err(ManifestError::InvalidGraph {
+                    page_id: id, reason: "key outside parent separators",
+                });
+            }
+        }
+        if !page.children.is_empty() {
+            for (i, &child) in page.children.iter().enumerate() {
+                let lo = if i == 0 {
+                    lower.clone()
+                } else {
+                    Some(page.entries[i - 1].0.clone())
+                };
+                let hi = if i == page.entries.len() {
+                    upper.clone()
+                } else {
+                    Some(page.entries[i].0.clone())
+                };
+                pending.push((child, lo, hi));
+            }
+        }
+    }
+    Ok(seen.len())
+}
