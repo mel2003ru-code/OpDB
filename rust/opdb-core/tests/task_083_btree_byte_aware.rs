@@ -35,7 +35,7 @@ fn verify(db: &mut PersistentBTree, model: &BTreeMap<Vec<u8>, Vec<u8>>) {
     }
     assert_eq!(db.range(None, None).unwrap(), ordered);
     assert_eq!(db.range(Some(&[1]), Some(&[5])).unwrap(),
-        ordered.iter().filter(|(k, _)| k.as_slice() >= [1] && k.as_slice() <= [5])
+        ordered.iter().filter(|(k, _)| k.as_slice() >= &[1u8][..] && k.as_slice() <= &[5u8][..])
             .cloned().collect::<Vec<_>>());
 }
 
