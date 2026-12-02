@@ -26,3 +26,51 @@ fn fifteen_fresh_paired_btree_sqlite_samples_per_workload_and_value_size() {
     // Run with --nocapture to expose every raw sample for external audit.
     println!("{stdout}");
 }
+
+
+/// Rebuild the native contender with optimizations and rerun the exact TASK-082
+/// oracle, workload, seed, SQLite settings and 15 paired trials. This is a
+/// separate measurement, not a rewrite or deletion of the historical debug data.
+#[cfg(unix)]
+#[test]
+fn task_083_release_profile_fifteen_paired_btree_sqlite_measurements() {
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let crate_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let script = crate_root.join("../../experiments/bench/task_082_btree_sqlite.py");
+    let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+    // Separate target directory prevents Cargo's parent test-run build lock
+    // from deadlocking a nested release build.
+    let target = std::env::temp_dir().join(format!(
+        "opdb-task083-release-{}-{nonce}", std::process::id()
+    ));
+    let build = Command::new("cargo")
+        .current_dir(&crate_root)
+        .arg("build").arg("--offline").arg("--release")
+        .arg("--bin").arg("task_082_btree")
+        .arg("--target-dir").arg(&target)
+        .output().expect("cargo is required for the release benchmark");
+    assert!(build.status.success(), "release build failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr));
+    let binary = target.join("release/task_082_btree");
+    assert!(binary.is_file(), "release binary missing: {}", binary.display());
+    let output = Command::new("python3")
+        .arg(script)
+        .arg("--binary").arg(&binary)
+        .arg("--rounds").arg("15")
+        .arg("--rows").arg("48")
+        .arg("--batch").arg("12")
+        .arg("--seed").arg("82021")
+        .output().expect("python3 with sqlite3 required for TASK-083");
+    assert!(output.status.success(),
+        "TASK-083 release benchmark failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr));
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains("TASK_082_JSON="), "missing raw release samples");
+    println!("TASK_083_RELEASE_PROFILE=release");
+    println!("{stdout}");
+    fs::remove_dir_all(&target).expect("cleanup of release benchmark build");
+}
