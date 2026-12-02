@@ -2,13 +2,13 @@
 
 // Independent-style recovery tests on real files. Subprocess tests use
 // Child::kill (SIGKILL on Unix), not a simulated return from the commit hook.
-use opdb_core::btree_disk::{DiskPage, PageStoreError};
+use opdb_core::btree_disk::{DiskPage, PageStore, PageStoreError};
 use opdb_core::btree_manifest::{
-    CommitBoundary, ManifestError, RootPublisher,
+    encode_manifest, CommitBoundary, ManifestError, RootManifest, RootPublisher,
 };
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Seek, SeekFrom, Write};
+use std::io::{Seek, SeekFrom, Write};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -49,7 +49,8 @@ fn read_model(db: &mut RootPublisher) -> BTreeMap<Vec<u8>, Vec<u8>> {
         for child in page.children { visit(db, child, out); }
     }
     let mut result = BTreeMap::new();
-    visit(db, db.root().unwrap().root_id, &mut result);
+    let root_id = db.root().unwrap().root_id;
+    visit(db, root_id, &mut result);
     result
 }
 
@@ -164,12 +165,26 @@ fn truncated_published_page_and_missing_manifest_fail_closed() {
 #[test]
 fn generation_overflow_cannot_be_accepted() {
     let f = Fixture::new();
-    let mut db = RootPublisher::create(f.pages(), f.manifest()).unwrap();
-    let id = db.allocate_page_id().unwrap();
-    let page = leaf(id, u64::MAX, &[(b"x", b"v")]);
-    // Publish generation 1 only: overflow cannot be forged via publish.
-    assert!(db.publish(&[page], id).is_err());
-    assert!(!f.manifest().exists());
+    // Prepare a valid highest-generation committed state using the page
+    // codec directly, without calling the publication API under test.
+    let mut pages = PageStore::create(f.pages()).unwrap();
+    let id = pages.allocate_page_id().unwrap();
+    pages.append_page(&leaf(id, u64::MAX, &[(b"x", b"v")])).unwrap();
+    pages.sync().unwrap();
+    drop(pages);
+    let bytes = encode_manifest(RootManifest { generation: u64::MAX, root_id: id }).unwrap();
+    let mut manifest = File::create(f.manifest()).unwrap();
+    manifest.write_all(&bytes).unwrap();
+    manifest.sync_all().unwrap();
+    File::open(&f.0).unwrap().sync_all().unwrap();
+    drop(manifest);
+    let mut db = RootPublisher::open(f.pages(), f.manifest()).unwrap();
+    let next = db.allocate_page_id().unwrap();
+    let candidate = leaf(next, u64::MAX, &[(b"x", b"next")]);
+    assert!(matches!(
+        db.publish(&[candidate], next), Err(ManifestError::GenerationExhausted)
+    ));
+    assert_eq!(db.root().unwrap().generation, u64::MAX);
 }
 
 // Only the subprocess exercises this test body. A real external parent
