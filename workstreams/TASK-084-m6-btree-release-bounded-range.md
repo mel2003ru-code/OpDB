@@ -37,3 +37,20 @@ existing debug measurements and test unchanged.
 - A validated, bounded page cache that preserves external-corruption semantics.
 - Larger datasets (100 / 10k / 100k keys) with explicit runtime and disk budget.
   This task alone makes no claim about those scenarios.
+
+## Exact manual Release reproduction (Linux)
+Run on a quiet machine with Python 3, SQLite and Rust installed:
+
+```sh
+cd rust/opdb-core
+cargo build --offline --release --bin task_082_btree
+cd ../..
+python3 experiments/bench/task_082_btree_sqlite.py \
+  --binary rust/opdb-core/target/release/task_082_btree \
+  --rounds 15 --rows 48 --batch 12 --seed 82021 \
+  --value-sizes 16 256
+```
+
+The standard `cargo test --offline` also triggers the separate Release
+comparison in `task_082_btree_sqlite_bench.rs`; it does not replace the
+original debug comparison. Preserve raw output and report regressions.
