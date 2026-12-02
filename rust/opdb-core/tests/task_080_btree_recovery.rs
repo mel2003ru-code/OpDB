@@ -119,21 +119,30 @@ fn reject_cycle_shared_child_missing_page_and_separator_violation() {
 #[test]
 fn child_from_future_generation_and_corrupted_committed_page_are_rejected() {
     let f = Fixture::new();
-    let mut db = RootPublisher::create(f.pages(), f.manifest()).unwrap();
-    let child_id = db.allocate_page_id().unwrap();
-    let root_id = db.allocate_page_id().unwrap();
-    let child = leaf(child_id, 2, &[(b"a", b"1")]);
+    // Build an on-disk anomaly with the lower-level codec. The production
+    // publisher intentionally refuses to create such a malformed generation.
+    let mut store = PageStore::create(f.pages()).unwrap();
+    let child_id = store.allocate_page_id().unwrap();
+    let right_id = store.allocate_page_id().unwrap();
+    let root_id = store.allocate_page_id().unwrap();
+    store.append_page(&leaf(child_id, 2, &[(b"a", b"1")])).unwrap();
+    store.append_page(&leaf(right_id, 1, &[(b"z", b"1")])).unwrap();
     let root = DiskPage {
         id: root_id, generation: 1,
         entries: vec![(b"m".to_vec(), b"2".to_vec())],
-        children: vec![child_id, 999],
+        children: vec![child_id, right_id],
     };
-    db.publish(&[child, root], root_id).unwrap();
-    drop(db);
+    store.append_page(&root).unwrap();
+    store.sync().unwrap();
+    drop(store);
+    fs::write(f.manifest(), encode_manifest(RootManifest {
+        generation: 1, root_id
+    }).unwrap()).unwrap();
     assert!(matches!(
         RootPublisher::open(f.pages(), f.manifest()),
-        Err(ManifestError::InvalidGraph { .. }) | Err(ManifestError::Pages(PageStoreError::UnknownPageId(_)))
-    ));
+        Err(ManifestError::InvalidGraph { .. })
+    ), "future-generation committed child must be rejected");
+
     // Corruption of any committed page must block reopening, not reset state.
     let mut file = OpenOptions::new().read(true).write(true).open(f.pages()).unwrap();
     file.seek(SeekFrom::Start(46)).unwrap();
@@ -153,10 +162,12 @@ fn truncated_published_page_and_missing_manifest_fail_closed() {
     drop(db);
     OpenOptions::new().write(true).open(f.pages()).unwrap()
         .set_len(4095).unwrap();
-    assert!(matches!(
-        RootPublisher::open(f.pages(), f.manifest()),
-        Err(ManifestError::Pages(PageStoreError::TruncatedTail { .. }))
-    ));
+    let reopen_error = RootPublisher::open(f.pages(), f.manifest())
+        .err().expect("truncated committed page must not reopen");
+    assert!(
+        matches!(reopen_error, ManifestError::Pages(PageStoreError::TruncatedTail { .. })),
+        "unexpected truncated-page error: {reopen_error:?}"
+    );
     fs::remove_file(f.manifest()).unwrap();
     assert!(RootPublisher::open(f.pages(), f.manifest()).is_err());
     assert!(f.pages().exists());
