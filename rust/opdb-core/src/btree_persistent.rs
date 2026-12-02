@@ -189,40 +189,96 @@ impl PersistentBTree {
         Ok(entries.len())
     }
 
-    /// Build a binary B-tree with immutable, single-separator internal pages.
-    /// Leaves contain up to eight records (fewer when the byte limit forces a
-    /// split); this prioritizes reproducibility over storage efficiency.
+    /// Build a balanced on-disk B-tree. Every leaf has the same depth.
+    /// Each page holds at most eight entries (and nine child pointers).
     fn build(
         publisher: &mut RootPublisher,
         sorted: &[(Vec<u8>, Vec<u8>)], generation: u64,
         pages: &mut Vec<DiskPage>,
     ) -> Result<u64> {
-        if sorted.len() <= 8 {
-            let candidate = DiskPage {
-                id: 1, generation, entries: sorted.to_vec(), children: vec![],
+        let mut height = 0usize;
+        let mut capacity = 8usize;
+        while sorted.len() > capacity {
+            height += 1;
+            capacity = capacity.saturating_mul(9).saturating_add(8);
+        }
+        Self::build_height(publisher, sorted, generation, pages, height)
+    }
+
+    fn max_keys(height: usize) -> usize {
+        let mut count = 8usize;
+        for _ in 0..height {
+            count = count.saturating_mul(9).saturating_add(8);
+        }
+        count
+    }
+
+    fn min_keys(height: usize) -> usize {
+        let mut count = 1usize;
+        for _ in 0..height {
+            count = count.saturating_mul(2).saturating_add(1);
+        }
+        count
+    }
+
+    fn build_height(
+        publisher: &mut RootPublisher, sorted: &[(Vec<u8>, Vec<u8>)],
+        generation: u64, pages: &mut Vec<DiskPage>, height: usize,
+    ) -> Result<u64> {
+        if height == 0 {
+            let sample = DiskPage {
+                id: 1, generation, entries: sorted.to_vec(), children: Vec::new(),
             };
-            if btree_disk::encode(&candidate).is_ok() {
-                let id = publisher.allocate_page_id()?;
-                pages.push(DiskPage { id, ..candidate });
-                return Ok(id);
-            }
-            if sorted.len() <= 1 {
+            if btree_disk::encode(&sample).is_err() {
                 return Err(PersistentError::RecordTooLarge);
             }
+            let id = publisher.allocate_page_id()?;
+            pages.push(DiskPage { id, ..sample });
+            return Ok(id);
         }
-        let mid = sorted.len() / 2;
-        let left = Self::build(publisher, &sorted[..mid], generation, pages)?;
-        let right = Self::build(publisher, &sorted[mid + 1..], generation, pages)?;
-        let id = publisher.allocate_page_id()?;
-        let page = DiskPage {
-            id, generation,
-            entries: vec![sorted[mid].clone()],
-            children: vec![left, right],
-        };
-        if btree_disk::encode(&page).is_err() {
-            return Err(PersistentError::RecordTooLarge);
+
+        // A non-root child must have at least one key per level. Choose
+        // enough separators so no child exceeds its level's capacity.
+        let child_min = Self::min_keys(height - 1);
+        let child_max = Self::max_keys(height - 1);
+        for separators in 1usize..=8 {
+            if sorted.len() < separators { break; }
+            let nchildren = separators + 1;
+            let remaining = sorted.len() - separators;
+            if remaining < child_min.saturating_mul(nchildren)
+                || remaining > child_max.saturating_mul(nchildren) {
+                continue;
+            }
+            let per_child = remaining / nchildren;
+            let extra = remaining % nchildren;
+            if per_child < child_min || per_child + usize::from(extra > 0) > child_max {
+                continue;
+            }
+            let mut cursor = 0;
+            let mut children = Vec::with_capacity(nchildren);
+            let mut entries = Vec::with_capacity(separators);
+            for i in 0..nchildren {
+                let count = per_child + usize::from(i < extra);
+                let child = Self::build_height(
+                    publisher, &sorted[cursor..cursor + count],
+                    generation, pages, height - 1,
+                )?;
+                children.push(child);
+                cursor += count;
+                if i < separators {
+                    entries.push(sorted[cursor].clone());
+                    cursor += 1;
+                }
+            }
+            debug_assert_eq!(cursor, sorted.len());
+            let id = publisher.allocate_page_id()?;
+            let page = DiskPage { id, generation, entries, children };
+            if btree_disk::encode(&page).is_err() {
+                return Err(PersistentError::RecordTooLarge);
+            }
+            pages.push(page);
+            return Ok(id);
         }
-        pages.push(page);
-        Ok(id)
+        Err(PersistentError::RecordTooLarge)
     }
 }
