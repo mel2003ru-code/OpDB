@@ -383,3 +383,74 @@ impl PersistentBTree {
         }
     }
 }
+
+
+#[cfg(test)]
+mod range_pruning_unit_tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    fn graph() -> HashMap<u64, DiskPage> {
+        let leaf = |id, entries: Vec<(&[u8], &[u8])>| DiskPage {
+            id, generation: 1,
+            entries: entries.into_iter().map(|(k, v)| (k.to_vec(), v.to_vec())).collect(),
+            children: Vec::new(),
+        };
+        HashMap::from([
+            (1, DiskPage {
+                id: 1, generation: 1,
+                entries: vec![
+                    (b"m".to_vec(), b"M".to_vec()),
+                    (b"t".to_vec(), b"T".to_vec()),
+                ],
+                children: vec![2, 3, 4],
+            }),
+            (2, leaf(2, vec![(b"a", b"A"), (b"b", b"B")])),
+            (3, leaf(3, vec![(b"p", b"P"), (b"q", b"Q")])),
+            (4, leaf(4, vec![(b"z", b"Z")])),
+        ])
+    }
+
+    fn bounded(
+        lower: Option<&[u8]>, upper: Option<&[u8]>,
+    ) -> (Vec<u64>, Vec<Vec<u8>>) {
+        let graph = graph();
+        let mut visited = Vec::new();
+        let mut result = Vec::new();
+        let mut fetch = |id| {
+            visited.push(id);
+            Ok(graph.get(&id).expect("known mock page").clone())
+        };
+        PersistentBTree::walk_range(&mut fetch, 1, lower, upper, &mut result).unwrap();
+        (visited, result.into_iter().map(|(key, _)| key).collect())
+    }
+
+    #[test]
+    fn exact_separator_does_not_read_adjacent_children() {
+        let (visited, keys) = bounded(Some(b"m"), Some(b"m"));
+        assert_eq!(visited, vec![1]);
+        assert_eq!(keys, vec![b"m".to_vec()]);
+    }
+
+    #[test]
+    fn left_bounded_scan_skips_two_disjoint_subtrees() {
+        let (visited, keys) = bounded(Some(b"a"), Some(b"b"));
+        assert_eq!(visited, vec![1, 2]);
+        assert_eq!(keys, vec![b"a".to_vec(), b"b".to_vec()]);
+    }
+
+    #[test]
+    fn right_bounded_scan_skips_left_subtree_and_keeps_separator() {
+        let (visited, keys) = bounded(Some(b"q"), Some(b"z"));
+        assert_eq!(visited, vec![1, 3, 4]);
+        assert_eq!(keys, vec![b"q".to_vec(), b"t".to_vec(), b"z".to_vec()]);
+    }
+
+    #[test]
+    fn unbounded_range_visits_whole_tree_in_order() {
+        let (visited, keys) = bounded(None, None);
+        assert_eq!(visited, vec![1, 2, 3, 4]);
+        assert_eq!(keys, [b"a", b"b", b"m", b"p", b"q", b"t", b"z"]
+            .into_iter().map(|x| x.to_vec()).collect::<Vec<_>>());
+    }
+}
