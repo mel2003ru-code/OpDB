@@ -16,6 +16,7 @@ pub mod btree;
 pub mod btree_disk;
 pub mod btree_manifest;
 pub mod btree_recovery;
+pub mod btree_persistent;
 pub mod alpha_cli;
 pub mod lsm;
 
