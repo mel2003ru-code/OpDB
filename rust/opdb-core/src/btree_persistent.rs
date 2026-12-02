@@ -26,7 +26,7 @@ pub enum PersistentError {
 impl From<ManifestError> for PersistentError {
     fn from(error: ManifestError) -> Self { Self::Storage(error) }
 }
-type Result<T> = std::result::Result<T, PersistentError>;
+pub type Result<T> = std::result::Result<T, PersistentError>;
 
 pub struct PersistentBTree {
     publisher: RootPublisher,
