@@ -41,6 +41,7 @@ pub enum ManifestError {
     Malformed,
     UnsupportedPlatform,
     Busy,
+    InvalidGraph { page_id: u64, reason: &'static str },
     GenerationExhausted,
     /// No more writes after an uncertain I/O or publication outcome.
     Failed,
@@ -178,6 +179,7 @@ impl RootPublisher {
         let manifest = decode_manifest(&data)?;
         let root = pages.read_page(manifest.root_id)?;
         if root.generation != manifest.generation { return Err(ManifestError::Malformed); }
+        crate::btree_recovery::verify_reachable(&mut pages, manifest)?;
         Ok(Self {
             pages, _owner_lock: owner_lock, manifest_path: manifest_path.to_path_buf(),
             committed: Some(manifest), failed: false,
