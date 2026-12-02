@@ -7,6 +7,11 @@
 //! u16 LE, key, value] for each sorted unique key.
 //! Not compatible with existing LSM files or the in-memory page arena.
 
+use std::collections::{HashMap, HashSet};
+use std::fs::{File, OpenOptions, TryLockError};
+use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::path::Path;
+
 pub const PAGE_SIZE: usize = 4096;
 pub const FORMAT_VERSION: u32 = 0;
 pub const MAGIC: &[u8; 8] = b"OPDBBT0\0";
@@ -30,6 +35,161 @@ pub enum PageError {
     Checksum,
     Malformed,
     TooLarge,
+}
+
+/// Errors returned by the append-only B-tree page file.
+#[derive(Debug)]
+pub enum PageStoreError {
+    Io(io::Error),
+    Busy,
+    Page(PageError),
+    /// The file ends partway through a page.
+    TruncatedTail { len: u64 },
+    DuplicatePageId(u64),
+    UnallocatedPageId(u64),
+    UnknownPageId(u64),
+    UnexpectedFileLength { expected: u64, actual: u64 },
+    PageIdExhausted,
+    /// An earlier append or sync had an uncertain result; writes are disabled.
+    Failed,
+}
+
+impl From<io::Error> for PageStoreError {
+    fn from(error: io::Error) -> Self { Self::Io(error) }
+}
+
+impl From<PageError> for PageStoreError {
+    fn from(error: PageError) -> Self { Self::Page(error) }
+}
+
+/// Single-owner, append-only storage for encoded 4096-byte B-tree pages.
+///
+/// The file contains only complete page records. Page IDs are allocated by
+/// this handle and map to append offsets; reopening rebuilds that map by
+/// decoding and validating every page. This is page storage only: no root is
+/// published and no LSM or Lens file is opened.
+pub struct PageStore {
+    file: File,
+    offsets: HashMap<u64, u64>,
+    allocated: HashSet<u64>,
+    next_id: Option<u64>,
+    failed: bool,
+}
+
+fn lock_page_file(file: &File) -> Result<(), PageStoreError> {
+    match file.try_lock() {
+        Ok(()) => Ok(()),
+        Err(TryLockError::WouldBlock) => Err(PageStoreError::Busy),
+        Err(TryLockError::Error(error)) => Err(PageStoreError::Io(error)),
+    }
+}
+
+impl PageStore {
+    /// Creates a new B-tree page file and acquires its lifetime writer lock.
+    /// Existing paths are never truncated or reused.
+    pub fn create(path: impl AsRef<Path>) -> Result<Self, PageStoreError> {
+        let file = OpenOptions::new().read(true).write(true).create_new(true).open(path)?;
+        lock_page_file(&file)?;
+        Ok(Self { file, offsets: HashMap::new(), allocated: HashSet::new(), next_id: Some(1), failed: false })
+    }
+
+    /// Opens an existing page file, validates every page and rebuilds the ID map.
+    pub fn open(path: impl AsRef<Path>) -> Result<Self, PageStoreError> {
+        let mut file = OpenOptions::new().read(true).write(true).open(path)?;
+        lock_page_file(&file)?;
+        let len = file.metadata()?.len();
+        let page_size = u64::try_from(PAGE_SIZE).expect("page size fits u64");
+        if len % page_size != 0 {
+            return Err(PageStoreError::TruncatedTail { len });
+        }
+        let mut offsets = HashMap::new();
+        let mut max_id = 0u64;
+        let mut offset = 0u64;
+        while offset < len {
+            file.seek(SeekFrom::Start(offset))?;
+            let mut bytes = [0u8; PAGE_SIZE];
+            file.read_exact(&mut bytes)?;
+            let page = decode(&bytes)?;
+            if offsets.insert(page.id, offset).is_some() {
+                return Err(PageStoreError::DuplicatePageId(page.id));
+            }
+            max_id = max_id.max(page.id);
+            offset = offset.checked_add(page_size).ok_or(PageStoreError::UnexpectedFileLength {
+                expected: u64::MAX,
+                actual: len,
+            })?;
+        }
+        Ok(Self {
+            file,
+            offsets,
+            allocated: HashSet::new(),
+            next_id: max_id.checked_add(1),
+            failed: false,
+        })
+    }
+
+    fn ensure_healthy(&self) -> Result<(), PageStoreError> {
+        if self.failed { Err(PageStoreError::Failed) } else { Ok(()) }
+    }
+
+    /// Allocates a unique, nonzero page ID for a subsequent append.
+    pub fn allocate_page_id(&mut self) -> Result<u64, PageStoreError> {
+        self.ensure_healthy()?;
+        let id = self.next_id.ok_or(PageStoreError::PageIdExhausted)?;
+        self.next_id = id.checked_add(1);
+        self.allocated.insert(id);
+        Ok(id)
+    }
+
+    /// Appends one allocated page. Published bytes are never overwritten.
+    pub fn append_page(&mut self, page: &DiskPage) -> Result<(), PageStoreError> {
+        self.ensure_healthy()?;
+        if self.offsets.contains_key(&page.id) {
+            return Err(PageStoreError::DuplicatePageId(page.id));
+        }
+        if !self.allocated.remove(&page.id) {
+            return Err(PageStoreError::UnallocatedPageId(page.id));
+        }
+        let bytes = encode(page)?;
+        let page_size = u64::try_from(PAGE_SIZE).expect("page size fits u64");
+        let count = u64::try_from(self.offsets.len()).map_err(|_| PageStoreError::PageIdExhausted)?;
+        let offset = count.checked_mul(page_size).ok_or(PageStoreError::PageIdExhausted)?;
+        let actual = self.file.metadata()?.len();
+        if actual != offset {
+            self.failed = true;
+            return Err(PageStoreError::UnexpectedFileLength { expected: offset, actual });
+        }
+        if let Err(error) = self.file.seek(SeekFrom::Start(offset)).and_then(|_| self.file.write_all(&bytes)) {
+            self.failed = true;
+            return Err(PageStoreError::Io(error));
+        }
+        self.offsets.insert(page.id, offset);
+        Ok(())
+    }
+
+    /// Reads a page by its verified ID. Page bytes are decoded on every read.
+    pub fn read_page(&mut self, id: u64) -> Result<DiskPage, PageStoreError> {
+        self.ensure_healthy()?;
+        let offset = *self.offsets.get(&id).ok_or(PageStoreError::UnknownPageId(id))?;
+        self.file.seek(SeekFrom::Start(offset))?;
+        let mut bytes = [0u8; PAGE_SIZE];
+        self.file.read_exact(&mut bytes)?;
+        let page = decode(&bytes)?;
+        if page.id != id {
+            return Err(PageStoreError::DuplicatePageId(page.id));
+        }
+        Ok(page)
+    }
+
+    /// Flushes all appended page bytes to the operating system's sync boundary.
+    pub fn sync(&mut self) -> Result<(), PageStoreError> {
+        self.ensure_healthy()?;
+        if let Err(error) = self.file.sync_all() {
+            self.failed = true;
+            return Err(PageStoreError::Io(error));
+        }
+        Ok(())
+    }
 }
 
 fn crc32(bytes: &[u8]) -> u32 {
