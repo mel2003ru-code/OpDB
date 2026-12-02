@@ -39,9 +39,9 @@ fn read_queries(path: &Path) -> Vec<usize> {
 }
 fn hash_pair(digest: &mut u64, key: &[u8], value: &[u8]) {
     const PRIME: u64 = 0x100000001B3;
-    for byte in (key.len() as u32).to_le_bytes().iter()
-        .chain(key.iter()).chain((value.len() as u32).to_le_bytes().iter())
-        .chain(value.iter())
+    let klen = (key.len() as u32).to_le_bytes();
+    let vlen = (value.len() as u32).to_le_bytes();
+    for byte in klen.iter().chain(key.iter()).chain(vlen.iter()).chain(value.iter())
     {
         *digest = (*digest ^ u64::from(*byte)).wrapping_mul(PRIME);
     }
