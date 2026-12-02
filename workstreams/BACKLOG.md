@@ -26,7 +26,7 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-024 M4 sum at signed 64-bit limits and on overflow](TASK-024-m4-sum-int64-limits.md) | M4 | DONE | #116 |
 | [TASK-025 M2 failed mixed batch leaves Source and Lens unchanged](TASK-025-m2-mixed-batch-rollback.md) | M2 | DONE | #107 |
 | [TASK-077 Rust B-tree 4096-byte disk page codec](TASK-077-m6-btree-page-codec.md) | M6 | DONE | #224 |
-| [TASK-078 Rust B-tree append-only disk page storage](TASK-078-m6-btree-disk-pages.md) | M6 | READY | — |
+| [TASK-078 Rust B-tree append-only disk page storage](TASK-078-m6-btree-disk-pages.md) | M6 | IN_PROGRESS | — |
 | [TASK-079 Rust B-tree atomic root publication](TASK-079-m6-btree-manifest.md) | M6 | READY | — |
 | [TASK-080 Rust B-tree validated crash recovery](TASK-080-m6-btree-recovery.md) | M6 | READY | — |
 | [TASK-081 Rust B-tree persistent operations](TASK-081-m6-btree-persistent-ops.md) | M6 | READY | — |
