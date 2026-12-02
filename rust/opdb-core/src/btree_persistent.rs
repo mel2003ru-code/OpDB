@@ -309,11 +309,11 @@ impl PersistentBTree {
                 let mut cursor = 0;
                 for (i, (size, child_layout)) in parts.iter().enumerate() {
                     let child = Self::emit(
-                        publisher, &sorted[cursor..cursor + size],
+                        publisher, &sorted[cursor..cursor + *size],
                         generation, pages, child_layout,
                     )?;
                     children.push(child);
-                    cursor += size;
+                    cursor += *size;
                     if i + 1 < parts.len() {
                         entries.push(sorted[cursor].clone());
                         cursor += 1;
