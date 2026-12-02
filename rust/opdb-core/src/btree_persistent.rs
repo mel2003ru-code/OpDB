@@ -30,6 +30,7 @@ pub type Result<T> = std::result::Result<T, PersistentError>;
 
 // A dry-run layout is validated by the actual 4096-byte page codec before
 // any page IDs are reserved or bytes are appended to a persistent file.
+#[derive(Clone)]
 enum PageLayout {
     Leaf,
     Branch(Vec<(usize, PageLayout)>),
@@ -235,63 +236,111 @@ impl PersistentBTree {
         count
     }
 
-    /// The planner never changes the publisher or the committed tree. It
-    /// uses real page encoding with safe placeholder IDs for byte capacity.
+    /// Plan in memory using the real v0 page codec. Unlike count-balanced
+    /// partitioning this explores nonuniform child lengths, which are needed
+    /// for keys and values of different encoded sizes. A shared memo avoids
+    /// revisiting the same range/height during backtracking.
     fn plan(
         sorted: &[(Vec<u8>, Vec<u8>)], generation: u64, height: usize,
     ) -> Option<PageLayout> {
-        if height == 0 {
-            if sorted.len() > 8 { return None; }
-            let candidate = DiskPage {
-                id: 1, generation, entries: sorted.to_vec(), children: Vec::new(),
-            };
-            return btree_disk::encode(&candidate).ok().map(|_| PageLayout::Leaf);
-        }
+        let mut memo = std::collections::HashMap::new();
+        Self::plan_memo(sorted, generation, height, &mut memo)
+    }
 
+    fn plan_memo(
+        sorted: &[(Vec<u8>, Vec<u8>)], generation: u64, height: usize,
+        memo: &mut std::collections::HashMap<(usize, usize, usize), Option<PageLayout>>,
+    ) -> Option<PageLayout> {
+        let key = (sorted.as_ptr() as usize, sorted.len(), height);
+        if let Some(cached) = memo.get(&key) { return cached.clone(); }
+
+        let answer = if height == 0 {
+            if sorted.len() > 8 {
+                None
+            } else {
+                let candidate = DiskPage {
+                    id: 1, generation, entries: sorted.to_vec(), children: Vec::new(),
+                };
+                btree_disk::encode(&candidate).ok().map(|_| PageLayout::Leaf)
+            }
+        } else {
+            let child_min = Self::min_keys(height - 1);
+            let child_max = Self::max_keys(height - 1);
+            (1usize..=8).find_map(|separators| {
+                let nchildren = separators + 1;
+                if sorted.len() < separators
+                    || sorted.len() - separators < child_min.saturating_mul(nchildren)
+                    || sorted.len() - separators > child_max.saturating_mul(nchildren)
+                {
+                    return None;
+                }
+                Self::plan_children(
+                    sorted, generation, height, nchildren, 0,
+                    &mut Vec::new(), &mut Vec::new(), memo,
+                )
+            })
+        };
+        memo.insert(key, answer.clone());
+        answer
+    }
+
+    /// Partition the same ordered input into equal-depth children, trying
+    /// counts nearest an even split first, then byte-dependent alternatives.
+    fn plan_children(
+        sorted: &[(Vec<u8>, Vec<u8>)], generation: u64, height: usize,
+        children_left: usize, cursor: usize,
+        parts: &mut Vec<(usize, PageLayout)>,
+        separators: &mut Vec<(Vec<u8>, Vec<u8>)>,
+        memo: &mut std::collections::HashMap<(usize, usize, usize), Option<PageLayout>>,
+    ) -> Option<PageLayout> {
         let child_min = Self::min_keys(height - 1);
         let child_max = Self::max_keys(height - 1);
-        for separators in 1usize..=8 {
-            if sorted.len() < separators { break; }
-            let nchildren = separators + 1;
-            let remaining = sorted.len() - separators;
-            if remaining < child_min.saturating_mul(nchildren)
-                || remaining > child_max.saturating_mul(nchildren) {
-                continue;
-            }
-            let per_child = remaining / nchildren;
-            let extra = remaining % nchildren;
-            if per_child < child_min || per_child + usize::from(extra > 0) > child_max {
-                continue;
-            }
+        let n_after = children_left - 1;
+        let remaining = sorted.len().checked_sub(cursor)?;
+        let reserve_separators = n_after;
+        let low = child_min.max(remaining.saturating_sub(
+            reserve_separators.saturating_add(n_after.saturating_mul(child_max)),
+        ));
+        let high = child_max.min(remaining.checked_sub(
+            reserve_separators.saturating_add(n_after.saturating_mul(child_min)),
+        )?);
+        if low > high { return None; }
 
-            let mut cursor = 0;
-            let mut entries = Vec::with_capacity(separators);
-            let mut parts = Vec::with_capacity(nchildren);
-            let mut feasible = true;
-            for i in 0..nchildren {
-                let count = per_child + usize::from(i < extra);
-                let child = match Self::plan(
-                    &sorted[cursor..cursor + count], generation, height - 1
-                ) {
-                    Some(layout) => layout,
-                    None => { feasible = false; break; }
-                };
-                parts.push((count, child));
-                cursor += count;
-                if i < separators {
-                    entries.push(sorted[cursor].clone());
-                    cursor += 1;
-                }
-            }
-            if !feasible { continue; }
-            debug_assert_eq!(cursor, sorted.len());
-            let sample = DiskPage {
-                id: 1, generation, entries,
-                children: (0..nchildren).map(|i| i as u64 + 2).collect(),
+        let equal_target = (remaining - reserve_separators) / children_left;
+        let mut counts: Vec<usize> = (low..=high).collect();
+        counts.sort_unstable_by_key(|count| (count.abs_diff(equal_target), *count));
+        for count in counts {
+            let end = cursor + count;
+            let child = match Self::plan_memo(
+                &sorted[cursor..end], generation, height - 1, memo,
+            ) {
+                Some(child) => child,
+                None => continue,
             };
-            if btree_disk::encode(&sample).is_ok() {
-                return Some(PageLayout::Branch(parts));
+            parts.push((count, child));
+            if n_after == 0 {
+                if end == sorted.len() && separators.len() + 1 == parts.len() {
+                    let sample = DiskPage {
+                        id: 1, generation, entries: separators.clone(),
+                        children: (0..parts.len()).map(|i| i as u64 + 2).collect(),
+                    };
+                    if btree_disk::encode(&sample).is_ok() {
+                        return Some(PageLayout::Branch(parts.clone()));
+                    }
+                }
+            } else {
+                // A separator is a key/value *stored in this parent page*,
+                // so its byte size affects the feasible split.
+                separators.push(sorted[end].clone());
+                if let Some(layout) = Self::plan_children(
+                    sorted, generation, height, n_after, end + 1,
+                    parts, separators, memo,
+                ) {
+                    return Some(layout);
+                }
+                separators.pop();
             }
+            parts.pop();
         }
         None
     }
