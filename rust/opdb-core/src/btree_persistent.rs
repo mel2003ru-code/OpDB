@@ -117,6 +117,58 @@ impl PersistentBTree {
         Ok(entries)
     }
 
+    // Range traversal: visit only children whose separator interval can
+    // intersect [lower, upper]. The generic reader permits a deterministic
+    // independent page-read-count test without modifying durable storage.
+    fn walk_range<F>(
+        read: &mut F,
+        id: u64,
+        lower: Option<&[u8]>,
+        upper: Option<&[u8]>,
+        out: &mut Vec<(Vec<u8>, Vec<u8>)>,
+    ) -> std::result::Result<(), ManifestError>
+    where F: FnMut(u64) -> std::result::Result<DiskPage, ManifestError>,
+    {
+        let page = read(id)?;
+        if page.children.is_empty() {
+            out.extend(page.entries.into_iter().filter(|(k, _)| {
+                lower.is_none_or(|bound| k.as_slice() >= bound)
+                    && upper.is_none_or(|bound| k.as_slice() <= bound)
+            }));
+            return Ok(());
+        }
+        for (i, (key, value)) in page.entries.iter().enumerate() {
+            let previous = i.checked_sub(1).map(|p| page.entries[p].0.as_slice());
+            // Child i contains only keys strictly between neighboring
+            // separators, so equality cannot belong to that subtree.
+            let below_next = lower.is_none_or(|bound| bound < key.as_slice());
+            let above_previous = upper.is_none_or(|bound| {
+                previous.is_none_or(|previous_key| bound > previous_key)
+            });
+            if below_next && above_previous {
+                Self::walk_range(read, page.children[i], lower, upper, out)?;
+            }
+            if lower.is_none_or(|bound| key.as_slice() >= bound)
+                && upper.is_none_or(|bound| key.as_slice() <= bound)
+            {
+                out.push((key.clone(), value.clone()));
+            }
+            if upper.is_some_and(|bound| key.as_slice() > bound) {
+                return Ok(());
+            }
+        }
+        let last = &page.entries.last().expect("verified internal page has separator").0;
+        if upper.is_none_or(|bound| bound > last.as_slice()) {
+            Self::walk_range(
+                read,
+                *page.children.last().expect("verified internal page has last child"),
+                lower, upper, out,
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Inclusive ordered byte-key range; prunes unrelated COW subtrees.
     pub fn range(
         &mut self, lower: Option<&[u8]>, upper: Option<&[u8]>,
     ) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
@@ -124,10 +176,14 @@ impl PersistentBTree {
         if matches!((lower, upper), (Some(a), Some(b)) if a > b) {
             return Ok(Vec::new());
         }
-        Ok(self.entries()?.into_iter().filter(|(k, _)| {
-            lower.is_none_or(|a| k.as_slice() >= a)
-                && upper.is_none_or(|b| k.as_slice() <= b)
-        }).collect())
+        let root = self.publisher.root().expect("published root").root_id;
+        let mut out = Vec::new();
+        let mut fetch = |id| self.publisher.read_page(id);
+        if let Err(error) = Self::walk_range(&mut fetch, root, lower, upper, &mut out) {
+            self.poisoned = true;
+            return Err(PersistentError::Storage(error));
+        }
+        Ok(out)
     }
 
     pub fn put(&mut self, key: Vec<u8>, value: Vec<u8>) -> Result<Option<Vec<u8>>> {
