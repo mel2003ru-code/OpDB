@@ -28,6 +28,14 @@ impl From<ManifestError> for PersistentError {
 }
 pub type Result<T> = std::result::Result<T, PersistentError>;
 
+// A dry-run layout is validated by the actual 4096-byte page codec before
+// any page IDs are reserved or bytes are appended to a persistent file.
+#[derive(Clone)]
+enum PageLayout {
+    Leaf,
+    Branch(Vec<(usize, PageLayout)>),
+}
+
 pub struct PersistentBTree {
     publisher: RootPublisher,
     poisoned: bool,
@@ -189,20 +197,27 @@ impl PersistentBTree {
         Ok(entries.len())
     }
 
-    /// Build a balanced on-disk B-tree. Every leaf has the same depth.
-    /// Each page holds at most eight entries (and nine child pointers).
+    /// Build a balanced on-disk B-tree with 4096-byte-checked layouts.
+    /// Key count alone is insufficient: eight records may each fit alone but
+    /// overflow one leaf. Plan *before* allocating page IDs; if a candidate
+    /// does not fit, attempt a different separator count and then height.
     fn build(
         publisher: &mut RootPublisher,
         sorted: &[(Vec<u8>, Vec<u8>)], generation: u64,
         pages: &mut Vec<DiskPage>,
     ) -> Result<u64> {
         let mut height = 0usize;
-        let mut capacity = 8usize;
-        while sorted.len() > capacity {
+        loop {
+            if sorted.len() <= Self::max_keys(height) {
+                if let Some(layout) = Self::plan(sorted, generation, height) {
+                    return Self::emit(publisher, sorted, generation, pages, &layout);
+                }
+            }
             height += 1;
-            capacity = capacity.saturating_mul(9).saturating_add(8);
+            if height >= usize::BITS as usize || Self::min_keys(height) > sorted.len() {
+                return Err(PersistentError::RecordTooLarge);
+            }
         }
-        Self::build_height(publisher, sorted, generation, pages, height)
     }
 
     fn max_keys(height: usize) -> usize {
@@ -221,64 +236,150 @@ impl PersistentBTree {
         count
     }
 
-    fn build_height(
-        publisher: &mut RootPublisher, sorted: &[(Vec<u8>, Vec<u8>)],
-        generation: u64, pages: &mut Vec<DiskPage>, height: usize,
-    ) -> Result<u64> {
-        if height == 0 {
-            let sample = DiskPage {
-                id: 1, generation, entries: sorted.to_vec(), children: Vec::new(),
-            };
-            if btree_disk::encode(&sample).is_err() {
-                return Err(PersistentError::RecordTooLarge);
-            }
-            let id = publisher.allocate_page_id()?;
-            pages.push(DiskPage { id, ..sample });
-            return Ok(id);
-        }
+    /// Plan in memory using the real v0 page codec. Unlike count-balanced
+    /// partitioning this explores nonuniform child lengths, which are needed
+    /// for keys and values of different encoded sizes. A shared memo avoids
+    /// revisiting the same range/height during backtracking.
+    fn plan(
+        sorted: &[(Vec<u8>, Vec<u8>)], generation: u64, height: usize,
+    ) -> Option<PageLayout> {
+        let mut memo = std::collections::HashMap::new();
+        Self::plan_memo(sorted, generation, height, &mut memo)
+    }
 
-        // A non-root child must have at least one key per level. Choose
-        // enough separators so no child exceeds its level's capacity.
+    fn plan_memo(
+        sorted: &[(Vec<u8>, Vec<u8>)], generation: u64, height: usize,
+        memo: &mut std::collections::HashMap<(usize, usize, usize), Option<PageLayout>>,
+    ) -> Option<PageLayout> {
+        let key = (sorted.as_ptr() as usize, sorted.len(), height);
+        if let Some(cached) = memo.get(&key) { return cached.clone(); }
+
+        let answer = if height == 0 {
+            if sorted.len() > 8 {
+                None
+            } else {
+                let candidate = DiskPage {
+                    id: 1, generation, entries: sorted.to_vec(), children: Vec::new(),
+                };
+                btree_disk::encode(&candidate).ok().map(|_| PageLayout::Leaf)
+            }
+        } else {
+            let child_min = Self::min_keys(height - 1);
+            let child_max = Self::max_keys(height - 1);
+            (1usize..=8).find_map(|separators| {
+                let nchildren = separators + 1;
+                if sorted.len() < separators
+                    || sorted.len() - separators < child_min.saturating_mul(nchildren)
+                    || sorted.len() - separators > child_max.saturating_mul(nchildren)
+                {
+                    return None;
+                }
+                Self::plan_children(
+                    sorted, generation, height, nchildren, 0,
+                    &mut Vec::new(), &mut Vec::new(), memo,
+                )
+            })
+        };
+        memo.insert(key, answer.clone());
+        answer
+    }
+
+    /// Partition the same ordered input into equal-depth children, trying
+    /// counts nearest an even split first, then byte-dependent alternatives.
+    fn plan_children(
+        sorted: &[(Vec<u8>, Vec<u8>)], generation: u64, height: usize,
+        children_left: usize, cursor: usize,
+        parts: &mut Vec<(usize, PageLayout)>,
+        separators: &mut Vec<(Vec<u8>, Vec<u8>)>,
+        memo: &mut std::collections::HashMap<(usize, usize, usize), Option<PageLayout>>,
+    ) -> Option<PageLayout> {
         let child_min = Self::min_keys(height - 1);
         let child_max = Self::max_keys(height - 1);
-        for separators in 1usize..=8 {
-            if sorted.len() < separators { break; }
-            let nchildren = separators + 1;
-            let remaining = sorted.len() - separators;
-            if remaining < child_min.saturating_mul(nchildren)
-                || remaining > child_max.saturating_mul(nchildren) {
-                continue;
-            }
-            let per_child = remaining / nchildren;
-            let extra = remaining % nchildren;
-            if per_child < child_min || per_child + usize::from(extra > 0) > child_max {
-                continue;
-            }
-            let mut cursor = 0;
-            let mut children = Vec::with_capacity(nchildren);
-            let mut entries = Vec::with_capacity(separators);
-            for i in 0..nchildren {
-                let count = per_child + usize::from(i < extra);
-                let child = Self::build_height(
-                    publisher, &sorted[cursor..cursor + count],
-                    generation, pages, height - 1,
-                )?;
-                children.push(child);
-                cursor += count;
-                if i < separators {
-                    entries.push(sorted[cursor].clone());
-                    cursor += 1;
+        let n_after = children_left - 1;
+        let remaining = sorted.len().checked_sub(cursor)?;
+        let reserve_separators = n_after;
+        let low = child_min.max(remaining.saturating_sub(
+            reserve_separators.saturating_add(n_after.saturating_mul(child_max)),
+        ));
+        let high = child_max.min(remaining.checked_sub(
+            reserve_separators.saturating_add(n_after.saturating_mul(child_min)),
+        )?);
+        if low > high { return None; }
+
+        let equal_target = (remaining - reserve_separators) / children_left;
+        let mut counts: Vec<usize> = (low..=high).collect();
+        counts.sort_unstable_by_key(|count| (count.abs_diff(equal_target), *count));
+        for count in counts {
+            let end = cursor + count;
+            let child = match Self::plan_memo(
+                &sorted[cursor..end], generation, height - 1, memo,
+            ) {
+                Some(child) => child,
+                None => continue,
+            };
+            parts.push((count, child));
+            if n_after == 0 {
+                if end == sorted.len() && separators.len() + 1 == parts.len() {
+                    let sample = DiskPage {
+                        id: 1, generation, entries: separators.clone(),
+                        children: (0..parts.len()).map(|i| i as u64 + 2).collect(),
+                    };
+                    if btree_disk::encode(&sample).is_ok() {
+                        return Some(PageLayout::Branch(parts.clone()));
+                    }
                 }
+            } else {
+                // A separator is a key/value *stored in this parent page*,
+                // so its byte size affects the feasible split.
+                separators.push(sorted[end].clone());
+                if let Some(layout) = Self::plan_children(
+                    sorted, generation, height, n_after, end + 1,
+                    parts, separators, memo,
+                ) {
+                    return Some(layout);
+                }
+                separators.pop();
             }
-            debug_assert_eq!(cursor, sorted.len());
-            let id = publisher.allocate_page_id()?;
-            let page = DiskPage { id, generation, entries, children };
-            if btree_disk::encode(&page).is_err() {
-                return Err(PersistentError::RecordTooLarge);
-            }
-            pages.push(page);
-            return Ok(id);
+            parts.pop();
         }
-        Err(PersistentError::RecordTooLarge)
+        None
+    }
+
+    /// Materialize only a fully verified layout; preserve in-order positions
+    /// and uniform leaf depth with new append-only page IDs.
+    fn emit(
+        publisher: &mut RootPublisher, sorted: &[(Vec<u8>, Vec<u8>)],
+        generation: u64, pages: &mut Vec<DiskPage>, layout: &PageLayout,
+    ) -> Result<u64> {
+        match layout {
+            PageLayout::Leaf => {
+                let id = publisher.allocate_page_id()?;
+                pages.push(DiskPage {
+                    id, generation, entries: sorted.to_vec(), children: Vec::new(),
+                });
+                Ok(id)
+            }
+            PageLayout::Branch(parts) => {
+                let mut entries = Vec::with_capacity(parts.len() - 1);
+                let mut children = Vec::with_capacity(parts.len());
+                let mut cursor = 0;
+                for (i, (size, child_layout)) in parts.iter().enumerate() {
+                    let child = Self::emit(
+                        publisher, &sorted[cursor..cursor + *size],
+                        generation, pages, child_layout,
+                    )?;
+                    children.push(child);
+                    cursor += *size;
+                    if i + 1 < parts.len() {
+                        entries.push(sorted[cursor].clone());
+                        cursor += 1;
+                    }
+                }
+                debug_assert_eq!(cursor, sorted.len());
+                let id = publisher.allocate_page_id()?;
+                pages.push(DiskPage { id, generation, entries, children });
+                Ok(id)
+            }
+        }
     }
 }
