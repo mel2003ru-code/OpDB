@@ -31,7 +31,8 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-080 Rust B-tree validated crash recovery](TASK-080-m6-btree-recovery.md) | M6 | DONE | #241 |
 | [TASK-081 Rust B-tree persistent operations](TASK-081-m6-btree-persistent-ops.md) | M6 | DONE | #242 |
 | [TASK-082 Rust B-tree vs SQLite benchmark](TASK-082-m6-btree-sqlite-benchmark.md) | M6 | DONE | #243 |
-| [TASK-083 Rust B-tree byte-aware page planning](TASK-083-m6-btree-byte-aware-pages.md) | M6 | IN_PROGRESS | — |
+| [TASK-083 Rust B-tree byte-aware page planning](TASK-083-m6-btree-byte-aware-pages.md) | M6 | DONE | #244 |
+| [TASK-084 Rust B-tree bounded range pruning](TASK-084-m6-btree-pruned-range.md) | M6 | IN_PROGRESS | — |
 | [TASK-027 M3 damaged stored Lens metadata is detected at open and rebuilt](TASK-027-m3-stored-lens-damage.md) | M3 | READY | — |
 | [TASK-028 M6 Rust: encode and decode a write batch](TASK-028-m6-rust-batch-codec.md) | M6 | DONE | #121 |
 | [TASK-029 M4 caller-defined grouping, groups appearing and disappearing](TASK-029-m4-custom-grouping.md) | M4 | DONE | #122 |
