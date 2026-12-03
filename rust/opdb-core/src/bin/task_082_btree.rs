@@ -63,15 +63,49 @@ fn main() {
     let args: Vec<_> = std::env::args().collect();
     assert_eq!(args.len(), 7, "mode rows queries pages manifest batch_size");
     let mode = args[1].as_str();
-    assert!(matches!(mode, "write" | "point_read" | "range_scan"));
+    assert!(matches!(mode, "write" | "point_read" | "range_scan" | "replace"));
     let rows = read_rows(Path::new(&args[2]));
-    let queries = read_queries(Path::new(&args[3]));
+    let queries = if mode == "replace" { Vec::new() } else { read_queries(Path::new(&args[3])) };
     let batch_size: usize = args[6].parse().unwrap();
     assert!(batch_size >= 1 && !rows.is_empty());
     assert!(rows.windows(2).all(|p| p[0].0 < p[1].0));
     let mut tree = PersistentBTree::create(&args[4], &args[5]).unwrap();
     let mut latencies = Vec::new();
     let mut result = Vec::new();
+    if mode == "replace" {
+        let replacements = read_rows(Path::new(&args[3]));
+        assert_eq!(replacements.len(), 20);
+        let ops: Vec<_> = rows.iter().map(|(k,v)| Mutation::Put(k.clone(),v.clone())).collect();
+        tree.batch(&ops).unwrap();
+        drop(tree);
+        let mut opened = PersistentBTree::open(&args[4], &args[5]).unwrap();
+        assert_eq!(opened.entries().unwrap(), rows);
+        let initial_generation = opened.generation();
+        let mut page_counts = Vec::new();
+        for (k,v) in replacements {
+            let previous = fs::metadata(&args[4]).unwrap().len();
+            let ops = [Mutation::Put(k,v)];
+            let start = Instant::now();
+            assert_eq!(opened.batch(&ops).unwrap(), rows.len());
+            latencies.push(start.elapsed().as_nanos());
+            let bytes = fs::metadata(&args[4]).unwrap().len() - previous;
+            assert_eq!(bytes % 4096, 0);
+            page_counts.push(bytes / 4096);
+        }
+        assert_eq!(opened.generation(), initial_generation + 20);
+        drop(opened);
+        let mut reopened = PersistentBTree::open(&args[4], &args[5]).unwrap();
+        assert_eq!(reopened.generation(), initial_generation + 20);
+        result = reopened.entries().unwrap();
+        assert_eq!(result.len(), rows.len());
+        let total: u128 = latencies.iter().sum();
+        println!(
+            "{{\"elapsed_ns\":{total},\"digest\":\"{}\",\"count\":{},\"p95_ns\":{},\"p99_ns\":{},\"samples\":{},\"raw_call_ns\":{:?},\"pages_appended\":{:?}}}",
+            digest_rows(&result), result.len(), pctl(&latencies,95),
+            pctl(&latencies,99), latencies.len(), latencies, page_counts
+        );
+        return;
+    }
     if mode == "write" {
         for batch in rows.chunks(batch_size) {
             let ops: Vec<_> = batch.iter().map(|(k, v)| Mutation::Put(k.clone(), v.clone())).collect();
