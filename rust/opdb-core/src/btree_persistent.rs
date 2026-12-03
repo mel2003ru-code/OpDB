@@ -200,6 +200,12 @@ impl PersistentBTree {
         Ok(old)
     }
 
+    fn mutation_key(mutation: &Mutation) -> &[u8] {
+        match mutation {
+            Mutation::Put(key, _) | Mutation::Delete(key) => key,
+        }
+    }
+
     pub fn batch(&mut self, ops: &[Mutation]) -> Result<usize> {
         self.batch_with_hook(ops, |_| Ok(()))
     }
@@ -224,22 +230,42 @@ impl PersistentBTree {
                 }
             }
         }
-        let mut entries = self.entries()?;
-        for op in ops {
-            match op {
-                Mutation::Put(key, value) => {
-                    match entries.binary_search_by(|(k, _)| k.cmp(key)) {
-                        Ok(i) => entries[i].1 = value.clone(),
-                        Err(i) => entries.insert(i, (key.clone(), value.clone())),
-                    }
-                }
-                Mutation::Delete(key) => {
-                    if let Ok(i) = entries.binary_search_by(|(k, _)| k.cmp(key)) {
-                        entries.remove(i);
-                    }
-                }
+        // A batch can include many unordered edits and repeated keys. Sort
+        // changes once, keep the last mutation for each key (exact sequential
+        // semantics), then merge with the existing ordered records in O(n+m)
+        // after sorting. No disk pages change until publish_with_hook.
+        let mut scheduled: Vec<(usize, &Mutation)> = ops.iter().enumerate().collect();
+        scheduled.sort_unstable_by(|(a_index, a), (b_index, b)| {
+            Self::mutation_key(a).cmp(Self::mutation_key(b))
+                .then(a_index.cmp(b_index))
+        });
+        let mut unique = Vec::<&Mutation>::with_capacity(scheduled.len());
+        for (_, mutation) in scheduled {
+            if unique.last().is_some_and(|previous| {
+                Self::mutation_key(previous) == Self::mutation_key(mutation)
+            }) {
+                *unique.last_mut().unwrap() = mutation;
+            } else {
+                unique.push(mutation);
             }
         }
+
+        let mut current = self.entries()?.into_iter().peekable();
+        let mut entries = Vec::with_capacity(current.len().saturating_add(unique.len()));
+        for mutation in unique {
+            let key = Self::mutation_key(mutation);
+            while current.peek().is_some_and(|(old, _)| old.as_slice() < key) {
+                entries.push(current.next().unwrap());
+            }
+            if current.peek().is_some_and(|(old, _)| old.as_slice() == key) {
+                // Both a Put and a Delete replace the preceding stored value.
+                current.next();
+            }
+            if let Mutation::Put(key, value) = mutation {
+                entries.push((key.clone(), value.clone()));
+            }
+        }
+        entries.extend(current);
 
         let generation = self.generation().checked_add(1)
             .ok_or(PersistentError::Storage(ManifestError::GenerationExhausted))?;
