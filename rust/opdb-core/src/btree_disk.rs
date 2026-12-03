@@ -23,6 +23,101 @@ pub const MAGIC: &[u8; 8] = b"OPDBBT0\0";
 const HEADER_SIZE: usize = 40;
 const CRC_OFFSET: usize = PAGE_SIZE - 4;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CachePolicy { Fifo, Lru }
+
+/// Slot allocation only: excludes allocator rounding, constant fields, the
+/// existing offsets map, and decoded result allocations. Open scanning is setup.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PageCacheStats {
+    pub budget_bytes: usize,
+    pub allocated_bytes: usize,
+    pub slot_bytes: usize,
+    pub capacity_pages: usize,
+    pub cached_pages: usize,
+    pub hits: u64,
+    pub misses: u64,
+    pub evictions: u64,
+    pub page_file_reads: u64,
+}
+
+struct CacheSlot { id: u64, bytes: [u8; PAGE_SIZE] }
+
+#[derive(Clone, PartialEq, Eq)]
+struct FileStamp {
+    len: u64,
+    modified: std::time::SystemTime,
+    #[cfg(unix)] ctime: (i64, i64),
+}
+impl FileStamp {
+    fn read(file: &File) -> Option<Self> {
+        let m = file.metadata().ok()?;
+        Some(Self { len: m.len(), modified: m.modified().ok()?,
+            #[cfg(unix)] ctime: {
+                use std::os::unix::fs::MetadataExt;
+                (m.ctime(), m.ctime_nsec())
+            },
+        })
+    }
+}
+
+struct PageCache {
+    policy: CachePolicy,
+    slots: Vec<CacheSlot>, // oldest to newest; LRU hits move to the end
+    stamp: Option<FileStamp>,
+    stats: PageCacheStats,
+}
+impl Default for PageCache {
+    fn default() -> Self {
+        Self { policy: CachePolicy::Fifo, slots: Vec::new(), stamp: None,
+            stats: PageCacheStats { slot_bytes: std::mem::size_of::<CacheSlot>(), ..Default::default() } }
+    }
+}
+impl PageCache {
+    fn configured(policy: CachePolicy, budget: usize) -> Result<Self, PageStoreError> {
+        let invalid = || io::Error::new(io::ErrorKind::InvalidInput, "page cache slot budget exceeds limit");
+        if budget > 64 * 1024 * 1024 { return Err(invalid().into()); }
+        let mut new = Self::default();
+        new.policy = policy;
+        new.stats.budget_bytes = budget;
+        let count = budget / new.stats.slot_bytes;
+        new.slots.try_reserve_exact(count).map_err(io::Error::other)?;
+        if new.slots.capacity() * new.stats.slot_bytes > budget { return Err(invalid().into()); }
+        Ok(new)
+    }
+    fn clear(&mut self) { self.slots.clear(); self.stamp = None; }
+    fn refresh(&mut self, stamp: Option<FileStamp>) {
+        if stamp.is_none() || stamp != self.stamp { self.slots.clear(); }
+        self.stamp = stamp;
+    }
+    fn lookup(&mut self, id: u64) -> Option<[u8; PAGE_SIZE]> {
+        let i = self.slots.iter().position(|slot| slot.id == id)?;
+        let bytes = self.slots[i].bytes;
+        if self.policy == CachePolicy::Lru {
+            let slot = self.slots.remove(i);
+            self.slots.push(slot);
+        }
+        Some(bytes)
+    }
+    fn admit_if_stable(&mut self, id: u64, bytes: [u8; PAGE_SIZE], before: Option<FileStamp>, after: Option<FileStamp>) {
+        if before.is_none() || before != after { self.clear(); return; }
+        if self.slots.capacity() == 0 { return; }
+        self.stamp = after;
+        if self.slots.len() == self.slots.capacity() {
+            self.slots.remove(0);
+            self.stats.evictions = self.stats.evictions.saturating_add(1);
+        }
+        self.slots.push(CacheSlot { id, bytes }); // never grows beyond reserved slots
+    }
+    fn stats(&self) -> PageCacheStats {
+        let mut s = self.stats;
+        s.capacity_pages = self.slots.capacity();
+        s.cached_pages = self.slots.len();
+        s.allocated_bytes = s.capacity_pages * s.slot_bytes;
+        s
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DiskPage {
     pub id: u64,
@@ -79,6 +174,7 @@ pub struct PageStore {
     allocated: HashSet<u64>,
     next_id: Option<u64>,
     failed: bool,
+    cache: PageCache,
 }
 
 fn lock_page_file(file: File) -> Result<OwnedLock, PageStoreError> {
@@ -95,7 +191,7 @@ impl PageStore {
     pub fn create(path: impl AsRef<Path>) -> Result<Self, PageStoreError> {
         let file = OpenOptions::new().read(true).write(true).create_new(true).open(path)?;
         let file = lock_page_file(file)?;
-        Ok(Self { file, offsets: HashMap::new(), allocated: HashSet::new(), next_id: Some(1), failed: false })
+        Ok(Self { file, offsets: HashMap::new(), allocated: HashSet::new(), next_id: Some(1), failed: false, cache: PageCache::default() })
     }
 
     /// Opens an existing page file, validates every page and rebuilds the ID map.
@@ -130,12 +226,25 @@ impl PageStore {
             allocated: HashSet::new(),
             next_id: max_id.checked_add(1),
             failed: false,
+            cache: PageCache::default(),
         })
     }
 
     fn ensure_healthy(&self) -> Result<(), PageStoreError> {
         if self.failed { Err(PageStoreError::Failed) } else { Ok(()) }
     }
+
+    /// Opt-in, disposable cache. Successful configuration resets all counters;
+    /// zero/sub-slot budgets disable allocation. Failure preserves the old cache.
+    /// Atomic reconfiguration can temporarily hold old + new slot allocations.
+    pub fn configure_cache(&mut self, policy: CachePolicy, budget_bytes: usize) -> Result<(), PageStoreError> {
+        self.ensure_healthy()?;
+        let new = PageCache::configured(policy, budget_bytes)?;
+        self.cache = new;
+        Ok(())
+    }
+
+    pub fn cache_stats(&self) -> PageCacheStats { self.cache.stats() }
 
     /// Allocates a unique, nonzero page ID for a subsequent append.
     pub fn allocate_page_id(&mut self) -> Result<u64, PageStoreError> {
@@ -164,6 +273,7 @@ impl PageStore {
             self.failed = true;
             return Err(PageStoreError::UnexpectedFileLength { expected: offset, actual });
         }
+        self.cache.clear();
         if let Err(error) = self.file.seek(SeekFrom::Start(offset)).and_then(|_| self.file.write_all(&bytes)) {
             self.failed = true;
             return Err(PageStoreError::Io(error));
@@ -176,6 +286,19 @@ impl PageStore {
     pub fn read_page(&mut self, id: u64) -> Result<DiskPage, PageStoreError> {
         self.ensure_healthy()?;
         let offset = *self.offsets.get(&id).ok_or(PageStoreError::UnknownPageId(id))?;
+        let enabled = self.cache.slots.capacity() != 0;
+        let before = if enabled { FileStamp::read(&self.file) } else { None };
+        self.cache.refresh(before.clone());
+        if before.is_some() {
+            if let Some(bytes) = self.cache.lookup(id) {
+                self.cache.stats.hits = self.cache.stats.hits.saturating_add(1);
+                let page = decode(&bytes)?; // CRC/structure checks apply on every hit too
+                if page.id != id { return Err(PageStoreError::DuplicatePageId(page.id)); }
+                return Ok(page);
+            }
+        }
+        self.cache.stats.misses = self.cache.stats.misses.saturating_add(1);
+        self.cache.stats.page_file_reads = self.cache.stats.page_file_reads.saturating_add(1);
         self.file.seek(SeekFrom::Start(offset))?;
         let mut bytes = [0u8; PAGE_SIZE];
         self.file.read_exact(&mut bytes)?;
@@ -183,6 +306,7 @@ impl PageStore {
         if page.id != id {
             return Err(PageStoreError::DuplicatePageId(page.id));
         }
+        if enabled { self.cache.admit_if_stable(id, bytes, before, FileStamp::read(&self.file)); }
         Ok(page)
     }
 
@@ -194,6 +318,35 @@ impl PageStore {
             return Err(PageStoreError::Io(error));
         }
         Ok(())
+    }
+}
+
+#[cfg(all(test, unix))]
+mod cache_integrity_tests {
+    use super::*;
+    #[test]
+    fn cached_corruption_and_unstable_or_unknown_stamps_are_not_admitted() {
+        let path = std::env::temp_dir().join(format!("opdb090-private-{}",std::process::id()));
+        let mut db = PageStore::create(&path).unwrap();
+        let id = db.allocate_page_id().unwrap();
+        db.append_page(&DiskPage { id, generation:1, entries:vec![], children:vec![] }).unwrap();
+        db.configure_cache(CachePolicy::Lru, 2 * db.cache_stats().slot_bytes).unwrap();
+        db.read_page(id).unwrap();
+        let bytes = db.cache.slots[0].bytes;
+        db.cache.slots[0].bytes[2000] ^= 1;
+        assert!(matches!(db.read_page(id),Err(PageStoreError::Page(PageError::Checksum))));
+        let before = FileStamp::read(&db.file).unwrap();
+        let mut after = before.clone(); after.len += 1;
+        db.cache.admit_if_stable(id,bytes,Some(before.clone()),Some(after));
+        assert_eq!(db.cache_stats().cached_pages,0);
+        db.cache.admit_if_stable(id,bytes,None,Some(before));
+        assert_eq!(db.cache_stats().cached_pages,0);
+        let stamp = FileStamp::read(&db.file);
+        db.cache.admit_if_stable(id,bytes,stamp.clone(),stamp);
+        db.cache.stats.hits = u64::MAX;
+        assert!(db.read_page(id).is_ok());
+        assert_eq!(db.cache_stats().hits,u64::MAX);
+        drop(db);std::fs::remove_file(path).unwrap();
     }
 }
 
