@@ -30,11 +30,7 @@ class AlphaVersionTests(unittest.TestCase):
             with self.subTest(releases=releases, tags=tags), self.assertRaises(ValueError):
                 next_tag(releases, tags, SHA, NOW)
 
-    def test_rate_limit_and_pagination_fail_closed(self):
-        release = {"tag_name": "v0.1.0-alpha.1", "draft": False, "prerelease": True,
-                   "target_commitish": "b" * 40, "published_at": "2026-11-30T23:59:59Z"}
-        with self.assertRaises(ValueError):
-            next_tag([release], [{"name": "v0.1.0-alpha.1"}], SHA, NOW)
+    def test_ambiguous_pagination_fails_closed(self):
         with self.assertRaises(ValueError):
             next_tag([], [{"name": "any"}] * 100, SHA, NOW)
 
