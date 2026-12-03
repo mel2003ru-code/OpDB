@@ -3,6 +3,7 @@
 //! Durable rename and directory syncing are supported here only on Unix.
 
 use crate::btree_disk::{self, DiskPage, PageStore, PageStoreError};
+use crate::btree_lock::OwnedLock;
 use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, Read, Write};
@@ -13,6 +14,10 @@ const MAGIC: &[u8; 8] = b"OPDBRM0\0";
 const VERSION: u32 = 0;
 const LEN: usize = 32;
 static TEMP_NONCE: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(all(test, unix))]
+#[path = "../tests/support/task_089_manifest_lock_drop.rs"]
+mod lock_drop_tests;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RootManifest {
@@ -102,13 +107,13 @@ fn parent(path: &Path) -> &Path {
 
 // Lock an inode that survives manifest atomic replacement. Locking the
 // manifest itself would be wrong because rename swaps the locked inode.
-fn lock_manifest(path: &Path) -> Result<File, ManifestError> {
+fn lock_manifest(path: &Path) -> Result<OwnedLock, ManifestError> {
     let mut name = path.file_name().ok_or(ManifestError::Malformed)?.to_os_string();
     name.push(".lock");
     let file = OpenOptions::new().read(true).write(true)
         .create(true).open(parent(path).join(name))?;
-    match file.try_lock() {
-        Ok(()) => Ok(file),
+    match OwnedLock::acquire(file) {
+        Ok(lock) => Ok(lock),
         Err(TryLockError::WouldBlock) => Err(ManifestError::Busy),
         Err(TryLockError::Error(e)) => Err(ManifestError::Io(e)),
     }
@@ -130,7 +135,7 @@ fn sync_directory(_path: &Path) -> Result<(), ManifestError> {
 /// pages file. A successful publish acknowledges an EveryBatch transaction.
 pub struct RootPublisher {
     pages: PageStore,
-    _owner_lock: File,
+    _owner_lock: OwnedLock,
     manifest_path: PathBuf,
     committed: Option<RootManifest>,
     failed: bool,

@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub mod btree;
+mod btree_lock;
 pub mod btree_disk;
 pub mod btree_manifest;
 pub mod btree_recovery;
