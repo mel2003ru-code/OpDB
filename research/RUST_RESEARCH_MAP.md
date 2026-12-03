@@ -1,6 +1,6 @@
 # R01–R10 mapping to Rust Core
 
-Status as of the Rust Core with the in-memory B-tree, LSM stage 1, and no query language. A `PARTIAL` row is evidence for the named narrow behavior; it does not close the original research question. Rust and Python/SQLite results remain separate.
+Status as of Rust Core with the in-memory B-tree, LSM stage 1 and experimental persistent COW B-tree v0, without a query language. A `PARTIAL` row is evidence for the named narrow behavior; it does not close the original research question. Rust and Python/SQLite results remain separate. Native page cache and concurrent B-tree snapshots are not yet implemented.
 
 | Research | Rust Core status | Evidence or missing capability |
 | --- | --- | --- |
@@ -9,8 +9,8 @@ Status as of the Rust Core with the in-memory B-tree, LSM stage 1, and no query 
 | R03 adaptive indexes and Lens | PARTIAL | `R-RUST-04` checks ordered B-tree point/range behavior against `BTreeMap`; `R-RUST-08` compares bounded B-tree point/range and update observations with linear scans; `R-RUST-09` checks test-only secondary-index create/drop/rebuild and query maintenance against an independent oracle; no engine adaptive selection, native Lens, or cutover. |
 | R04 RAM, cache and eviction | PARTIAL | `R-RUST-10` drives the actual Rust B-tree with oracle-checked accesses and compares test-only FIFO/LRU models over synthetic key groups; no engine page-cache, real page IDs, RAM or I/O metrics. |
 | R05 changing workloads and Reflex | PARTIAL | `R-RUST-11` checks a synthetic phase-change admission guard against independent prefix recomputation; no Rust query optimizer, engine predictor, Reflex control, or SSD prefetch. |
-| R06 concurrent transactions | PARTIAL | R-RUST-13 checks four competing LSM writers and the reopened counter. Exclusive ownership serializes each increment. Concurrent read snapshots are unsupported. |
-| R07 crash recovery | PARTIAL | Existing LSM kill/recovery and manifest-interruption tests (TASK-052/TASK-054); the B-tree itself is memory-only. |
+| R06 concurrent transactions | PARTIAL | R-RUST-13 checks four competing LSM writers and the reopened counter. LSM and persistent B-tree writers remain exclusive. Read-only fixed-root snapshots were separately approved by the owner on 2026-12-03 (Issue #43, comment 7391350736), but are not implemented yet. |
+| R07 crash recovery | PARTIAL | LSM kill/recovery and manifest-interruption tests (TASK-052/TASK-054); persistent B-tree synchronized COW root publication, reachable-page validation and process-kill tests (TASK-079..081/TASK-086). These are bounded experimental Unix tests, not a production durability guarantee. |
 | R08 tail latency | PARTIAL | `R-RUST-05` measures verified in-memory B-tree point/range p50/p95/p99 in one deterministic run; no rebuild blocking, OS-cache or production tail-latency study. |
 | R09 autonomous operations | PARTIAL | R-RUST-14 compares a test-only admission decision to fixed expectations and checks native B-tree lookup or scan results. Engine resource admission is unsupported. |
 | R10 correctness and safety | PARTIAL | LSM model fuzz (TASK-062), WAL/SSTable corruption coverage (TASK-059/TASK-061), B-tree model probe `R-RUST-04`, and R01 aggregate oracle `R-RUST-06`; no universal proof. |

@@ -2,7 +2,7 @@
 
 OpDB (formerly MELDB) is an open research project aiming to create a reliable, accessible and adaptive database management system.
 
-**Current milestone:** Verified Lens 0.1 — an experimental derived-index layer backed by SQLite as the authoritative transactional store.
+**Current implementation:** a SQLite-backed Verified Lens and experimental native Rust LSM and persistent B-tree components.
 
 > **Status: research, not production.** No independent production-grade database engine or broad speed advantage over PostgreSQL, MySQL or SQLite has been established.
 
@@ -25,7 +25,7 @@ OpDB (formerly MELDB) is an open research project aiming to create a reliable, a
 
 No direct changes to production servers or existing production databases. Core and Safety submit independent branches. Quality independently verifies claims. Nothing merges solely on a benchmark win.
 
-The repository starts with coordination documents; the executable engine is not yet present. The project's architecture decisions and experiments are incorporated only after verifying their source and provenance.
+Runnable experiments and tests are in `opdb/` and `rust/opdb-core/`. The experimental persistent B-tree has COW pages, synchronized root publication and crash/corruption checks; it remains a single-writer v0 without SQL, a native Lens or concurrent B-tree snapshots. Architecture decisions and performance claims require verified source and reproducible evidence.
 
 Repository coordination: OpDB Headquarters.
 
