@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Stage C2: guarded, immutable GitHub-only alpha prerelease, never stable or prod."""
 import argparse
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
@@ -46,8 +46,8 @@ def next_tag(releases, tags, sha, now):
         if not last:
             raise ValueError("alpha publication date unavailable")
         timestamp = datetime.fromisoformat(last.replace("Z", "+00:00"))
-        if timestamp > now or now - timestamp < timedelta(hours=24):
-            raise ValueError("daily alpha publication rate limit")
+        if timestamp > now:
+            raise ValueError("alpha publication date is in the future")
     number = max((int(VERSION.fullmatch(t).group(1)) for t in alpha_tags), default=0) + 1
     return ("NEW", f"v0.1.0-alpha.{number}")
 
