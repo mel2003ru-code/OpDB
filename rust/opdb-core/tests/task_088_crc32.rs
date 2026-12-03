@@ -55,6 +55,8 @@ fn fixed_v0_fixture_and_python_zlib_agree_with_actual_codec() {
     fixture[..prefix.len()].copy_from_slice(&prefix);
     let crc = reference(&fixture[..4092]);
     fixture[4092..].copy_from_slice(&crc.to_le_bytes());
+    // Frozen bytes emitted by pre-change main 3ac9bf4 (not by this codec).
+    assert_eq!(&fixture, include_bytes!("fixtures/task_088_v0_page.bin"));
     let expected = page(vec![(b"k".to_vec(), b"v".to_vec())], vec![]);
     assert_eq!(encode(&expected).unwrap(), fixture);
     assert_eq!(decode(&fixture).unwrap(), expected);
