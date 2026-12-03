@@ -51,7 +51,8 @@ fn verify(db: &mut PersistentBTree, model: &BTreeMap<Vec<u8>, Vec<u8>>) {
 }
 fn root_info(f: &Fixture) -> (Vec<u64>, Vec<u8>, Vec<u8>, usize) {
     let mut publisher = RootPublisher::open(f.pages(), f.root()).unwrap();
-    let mut node = publisher.read_page(publisher.root().unwrap().root_id).unwrap();
+    let root_id = publisher.root().unwrap().root_id;
+    let mut node = publisher.read_page(root_id).unwrap();
     let siblings = node.children.clone();
     let separator = node.entries[0].0.clone();
     let mut depth = 1;
