@@ -7,8 +7,9 @@ Rust 1.100.1, Linux limited to 4 GiB / 2 CPUs. The measurement service had
 800 MiB / 100% CPU limits, no network and no credentials. Shared Windows/WSL
 noise and CPU throttling apply. No concurrent heavy test service was running.
 
-The before tree is main `3ac9bf4df03cf173560da31bfdbc72290107aced`; the after
-tree is `e3ab7b652c7c56d5bd0e859512e2886d913a08c1`. Later commits add only
+The current before tree is main `1ccd276333e17b1a37a1a7c0af29f3e19990adc6`; the after
+tree is `63fd41ea3683accfa5f41c965b53019d1b64743a`. Both include TASK-089's
+explicit lifetime lock release. Later commits add only
 tests, the harness and evidence; the measured production codec is unchanged.
 The raw codec report records both codec SHA256 values, script/driver hashes,
 compiler arguments, actual commands, order and all samples. Compilation is
@@ -44,14 +45,19 @@ Codec medians for 2,000 operations (15 fresh alternating pairs):
 
 | Actual codec | Encode ms | Decode ms |
 | --- | ---: | ---: |
-| Old bit loop | 16.448 | 17.429 |
-| Compile-time table | 17.239 | 17.417 |
+| Old bit loop | 16.316 | 17.612 |
+| Compile-time table | 16.689 | 17.330 |
 
 This optimized-profile run **does not demonstrate a codec speedup**. Encode
-was about 4.8% slower; decode was essentially unchanged. Compiler optimization,
+was about 2.3% slower; decode about 1.6% faster. Compiler optimization,
 shared-host noise and limited workload prevent broad conclusions. The table
 is retained as a bounded, bit-identical implementation with honest negative
 evidence; no durability or validation work was removed.
+
+Earlier pre-lock-fix measurements (main 3ac9bf4 versus e3ab7b6, encode
+16.448/17.239 ms, decode 17.429/17.417 ms) remain in `TASK-088-prelock-*.json`.
+Those data also showed no reliable general speedup. The updated driver includes
+the private lock module in both standalone codec builds where present.
 
 The replacement workload uses debug Rust, EveryBatch sync versus Python
 SQLite WAL/FULL, matching TASK-087's operation and durability settings.
@@ -71,5 +77,8 @@ does not claim to fix locking or change existing tests. A separately authored
 disposable probe passed 93 new leaf/branch cases, zlib, real PageStore writes,
 sync/reopen and refusal of a second owner (probe SHA256
 `bbb4b0cd7cf0e829d3090616a67a165edd315c9c2a6b7847357ca1d9b92c23c1`).
-Final exact-HEAD full tests and CI remain mandatory before merge; this document
+TASK-089 separately reproduced the duplicate-descriptor lifetime-lock failure
+with two deterministic regressions and fixed it in #255. Its ordinary parallel
+suite, ten repeated TASK-081/086 runs and independent probe passed before merge.
+Final exact-HEAD full tests and CI remain mandatory before this CRC merge; this document
 alone is not evidence that a later HEAD has passed.
