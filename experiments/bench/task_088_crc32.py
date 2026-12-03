@@ -10,6 +10,7 @@ import tempfile
 from pathlib import Path
 
 DRIVER = r'''
+LOCK_DECL
 #[path = "CODEC"] mod disk;
 use disk::{DiskPage, encode, decode};
 use std::{hint::black_box, time::Instant};
@@ -61,7 +62,9 @@ def run(old, new, pairs, iterations, fixture):
             report["sources"][label] = {"sha": command(["git", "rev-parse", "HEAD"], root),
                                         "codec_sha256": hashlib.sha256(codec.read_bytes()).hexdigest()}
             driver = Path(temp, label + ".rs")
-            driver.write_text(DRIVER.replace("CODEC", codec.as_posix()))
+            lock = root / "rust/opdb-core/src/btree_lock.rs"
+            declaration = '#[path = "' + lock.as_posix() + '"] mod btree_lock;' if lock.exists() else ''
+            driver.write_text(DRIVER.replace("LOCK_DECL", declaration).replace("CODEC", codec.as_posix()))
             binary = Path(temp, label)
             args = ["rustc", "--edition=2021", "-C", "opt-level=3", "-C",
                     "debuginfo=0", "-A", "dead_code", str(driver), "-o", str(binary)]
