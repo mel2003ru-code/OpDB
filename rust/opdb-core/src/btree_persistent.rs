@@ -206,6 +206,57 @@ impl PersistentBTree {
         }
     }
 
+    /// Read only the published root-to-key path, without allocating any
+    /// IDs or modifying durable bytes. A larger value that cannot be encoded
+    /// in its current node falls back to the full size-aware rebuild.
+    fn plan_existing_replacement(
+        &mut self, key: &[u8], value: &[u8], generation: u64,
+    ) -> Result<Option<Vec<(DiskPage, Option<usize>)>>> {
+        let mut current_id = self.publisher.root().expect("published root").root_id;
+        let mut path = Vec::new();
+        loop {
+            let page = self.read_page(current_id)?;
+            match page.entries.binary_search_by(|(k, _)| k.as_slice().cmp(key)) {
+                Ok(index) => {
+                    let mut modified = page;
+                    modified.entries[index].1 = value.to_vec();
+                    let old_id = modified.id;
+                    modified.id = 1; // same encoded width as every real page ID
+                    modified.generation = generation;
+                    let fits = btree_disk::encode(&modified).is_ok();
+                    modified.id = old_id;
+                    if !fits { return Ok(None); }
+                    path.push((modified, None));
+                    return Ok(Some(path));
+                }
+                Err(_) if page.children.is_empty() => return Ok(None),
+                Err(index) => {
+                    current_id = page.children[index];
+                    path.push((page, Some(index)));
+                }
+            }
+        }
+    }
+
+    /// Rebuild only the modified node and ancestors, bottom-up. Every old
+    /// sibling/subtree retains its original immutable page ID and generation.
+    fn emit_replacement_path(
+        &mut self, path: Vec<(DiskPage, Option<usize>)>, generation: u64,
+    ) -> Result<(Vec<DiskPage>, u64)> {
+        let mut pages = Vec::with_capacity(path.len());
+        let mut new_child = None::<u64>;
+        for (mut page, chosen_child) in path.into_iter().rev() {
+            if let Some(index) = chosen_child {
+                page.children[index] = new_child.expect("new child page");
+            }
+            page.generation = generation;
+            page.id = self.publisher.allocate_page_id()?;
+            new_child = Some(page.id);
+            pages.push(page);
+        }
+        Ok((pages, new_child.expect("replacement path contains a page")))
+    }
+
     pub fn batch(&mut self, ops: &[Mutation]) -> Result<usize> {
         self.batch_with_hook(ops, |_| Ok(()))
     }
@@ -230,6 +281,27 @@ impl PersistentBTree {
                 }
             }
         }
+        // Fast path: exactly one replacement of an existing key. This keeps
+        // the verified disk/manifest commit protocol but appends only the
+        // modified node and its ancestors. Inserts, deletes and overflow
+        // retain the previous full-tree builder.
+        if let [Mutation::Put(key, value)] = ops {
+            let generation = self.generation().checked_add(1)
+                .ok_or(PersistentError::Storage(ManifestError::GenerationExhausted))?;
+            if let Some(path) = self.plan_existing_replacement(key, value, generation)? {
+                // The v0 manifest does not store a row count. Keep the
+                // original batch return value without changing disk format;
+                // this read remains O(n) until a separately approved cache.
+                let count = self.entries()?.len();
+                let (pages, root) = self.emit_replacement_path(path, generation)?;
+                if let Err(error) = self.publisher.publish_with_hook(&pages, root, hook) {
+                    self.poisoned = true;
+                    return Err(PersistentError::Storage(error));
+                }
+                return Ok(count);
+            }
+        }
+
         // A batch can include many unordered edits and repeated keys. Sort
         // changes once, keep the last mutation for each key (exact sequential
         // semantics), then merge with the existing ordered records in O(n+m)
