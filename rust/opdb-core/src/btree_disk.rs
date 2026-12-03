@@ -11,6 +11,11 @@ use std::collections::{HashMap, HashSet};
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
+use crate::btree_lock::OwnedLock;
+
+#[cfg(all(test, unix))]
+#[path = "../tests/support/task_089_page_lock_drop.rs"]
+mod lock_drop_tests;
 
 pub const PAGE_SIZE: usize = 4096;
 pub const FORMAT_VERSION: u32 = 0;
@@ -69,16 +74,16 @@ impl From<PageError> for PageStoreError {
 /// decoding and validating every page. This is page storage only: no root is
 /// published and no LSM or Lens file is opened.
 pub struct PageStore {
-    file: File,
+    file: OwnedLock,
     offsets: HashMap<u64, u64>,
     allocated: HashSet<u64>,
     next_id: Option<u64>,
     failed: bool,
 }
 
-fn lock_page_file(file: &File) -> Result<(), PageStoreError> {
-    match file.try_lock() {
-        Ok(()) => Ok(()),
+fn lock_page_file(file: File) -> Result<OwnedLock, PageStoreError> {
+    match OwnedLock::acquire(file) {
+        Ok(lock) => Ok(lock),
         Err(TryLockError::WouldBlock) => Err(PageStoreError::Busy),
         Err(TryLockError::Error(error)) => Err(PageStoreError::Io(error)),
     }
@@ -89,14 +94,14 @@ impl PageStore {
     /// Existing paths are never truncated or reused.
     pub fn create(path: impl AsRef<Path>) -> Result<Self, PageStoreError> {
         let file = OpenOptions::new().read(true).write(true).create_new(true).open(path)?;
-        lock_page_file(&file)?;
+        let file = lock_page_file(file)?;
         Ok(Self { file, offsets: HashMap::new(), allocated: HashSet::new(), next_id: Some(1), failed: false })
     }
 
     /// Opens an existing page file, validates every page and rebuilds the ID map.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, PageStoreError> {
-        let mut file = OpenOptions::new().read(true).write(true).open(path)?;
-        lock_page_file(&file)?;
+        let file = OpenOptions::new().read(true).write(true).open(path)?;
+        let mut file = lock_page_file(file)?;
         let len = file.metadata()?.len();
         let page_size = u64::try_from(PAGE_SIZE).expect("page size fits u64");
         if len % page_size != 0 {
