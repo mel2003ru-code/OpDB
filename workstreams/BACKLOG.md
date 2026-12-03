@@ -37,7 +37,8 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-027 M3 damaged stored Lens metadata is detected at open and rebuilt](TASK-027-m3-stored-lens-damage.md) | M3 | DONE | #247 |
 | [TASK-086 Rust B-tree path-only COW replacement](TASK-086-m6-btree-cow-path-put.md) | M6 | DONE | #249 |
 | [TASK-087 M6 paired B-tree replacement vs SQLite benchmark](TASK-087-m6-btree-replacement-benchmark.md) | M6 | DONE | #251 |
-| [TASK-088 M6 bit-identical faster page CRC32](TASK-088-m6-btree-crc32.md) | M6 | IN_PROGRESS | — |
+| [TASK-089 M6 release B-tree ownership despite duplicated descriptors](TASK-089-m6-btree-lock-drop.md) | M6 | DONE | #255 |
+| [TASK-088 M6 bit-identical faster page CRC32](TASK-088-m6-btree-crc32.md) | M6 | IN_PROGRESS | #254 |
 | [TASK-028 M6 Rust: encode and decode a write batch](TASK-028-m6-rust-batch-codec.md) | M6 | DONE | #121 |
 | [TASK-029 M4 caller-defined grouping, groups appearing and disappearing](TASK-029-m4-custom-grouping.md) | M4 | DONE | #122 |
 | [TASK-031 M6 Rust: list all live entries in key order](TASK-031-m6-rust-entries.md) | M6 | DONE | #123 |
@@ -50,7 +51,7 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-036 M5 benchmark: OpDB Source and numeric Lens contenders](TASK-036-m5-bench-opdb-contenders.md) | M5 | DONE | hand-written |
 | [TASK-037 M5 benchmark: range scan and filter workloads](TASK-037-m5-bench-range-filter.md) | M5 | DONE | hand-written |
 | [TASK-038 M5 benchmark: transactions, rollback, crash recovery](TASK-038-m5-bench-transactions.md) | M5 | DONE | hand-written |
-| [TASK-039 M5 publish the first benchmark table (manual run on VPS1)](TASK-039-m5-publish-first-benchmark.md) | M5 | WAITING (manual; TASK-035..038 are merged, run when VPS1 is quiet) | — |
+| [TASK-039 M5 publish the first benchmark table (manual run on VPS1)](TASK-039-m5-publish-first-benchmark.md) | M5 | WAITING (manual; TASK-035..038 are merged, run when VPS1 is quiet) | вЂ” |
 | [TASK-040 M6 Rust LSM implementation tasks L01..L15 (see docs/LSM_DESIGN.md)](TASK-040-m6-rust-lsm-tasks.md) | M6 | WAITING | modules in rust/opdb-core/src/lsm; sandbox and controller allow them |
 | [TASK-041 M6 stage 2: paged B-tree design](TASK-041-m6-btree-design.md) | M6 | DONE | #200 |
 | [TASK-042 M6 Rust LSM L01: module skeleton and sync policy](workstreams\TASK-042-m6-lsm-l01-skeleton.md) | M6 | DONE | #146 |
