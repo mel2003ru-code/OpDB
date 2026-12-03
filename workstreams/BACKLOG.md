@@ -37,7 +37,7 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-027 M3 damaged stored Lens metadata is detected at open and rebuilt](TASK-027-m3-stored-lens-damage.md) | M3 | DONE | #247 |
 | [TASK-086 Rust B-tree path-only COW replacement](TASK-086-m6-btree-cow-path-put.md) | M6 | DONE | #249 |
 | [TASK-087 M6 paired B-tree replacement vs SQLite benchmark](TASK-087-m6-btree-replacement-benchmark.md) | M6 | DONE | #251 |
-| [TASK-088 M6 bit-identical faster page CRC32](TASK-088-m6-btree-crc32.md) | M6 | READY | — |
+| [TASK-088 M6 bit-identical faster page CRC32](TASK-088-m6-btree-crc32.md) | M6 | IN_PROGRESS | — |
 | [TASK-028 M6 Rust: encode and decode a write batch](TASK-028-m6-rust-batch-codec.md) | M6 | DONE | #121 |
 | [TASK-029 M4 caller-defined grouping, groups appearing and disappearing](TASK-029-m4-custom-grouping.md) | M4 | DONE | #122 |
 | [TASK-031 M6 Rust: list all live entries in key order](TASK-031-m6-rust-entries.md) | M6 | DONE | #123 |
