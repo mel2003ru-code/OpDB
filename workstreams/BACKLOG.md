@@ -33,8 +33,8 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-082 Rust B-tree vs SQLite benchmark](TASK-082-m6-btree-sqlite-benchmark.md) | M6 | DONE | #243 |
 | [TASK-083 Rust B-tree byte-aware page planning](TASK-083-m6-btree-byte-aware-pages.md) | M6 | DONE | #244 |
 | [TASK-084 Rust B-tree bounded range pruning](TASK-084-m6-btree-pruned-range.md) | M6 | DONE | #245 |
-| [TASK-085 Rust B-tree batch mutation merge](TASK-085-m6-btree-batch-merge.md) | M6 | IN_PROGRESS | — |
-| [TASK-027 M3 damaged stored Lens metadata is detected at open and rebuilt](TASK-027-m3-stored-lens-damage.md) | M3 | READY | — |
+| [TASK-085 Rust B-tree batch mutation merge](TASK-085-m6-btree-batch-merge.md) | M6 | DONE | #246 |
+| [TASK-027 M3 damaged stored Lens metadata is detected at open and rebuilt](TASK-027-m3-stored-lens-damage.md) | M3 | IN_PROGRESS | — |
 | [TASK-028 M6 Rust: encode and decode a write batch](TASK-028-m6-rust-batch-codec.md) | M6 | DONE | #121 |
 | [TASK-029 M4 caller-defined grouping, groups appearing and disappearing](TASK-029-m4-custom-grouping.md) | M4 | DONE | #122 |
 | [TASK-031 M6 Rust: list all live entries in key order](TASK-031-m6-rust-entries.md) | M6 | DONE | #123 |
