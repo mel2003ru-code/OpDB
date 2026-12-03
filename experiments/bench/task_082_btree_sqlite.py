@@ -112,6 +112,122 @@ def model_results(workload, pairs, indices):
     return out
 
 
+def replacement_rows(pairs, seed):
+    rng = random.Random(seed ^ 0x87020)
+    # Force repeated keys, with distinct payloads, to test last-write semantics.
+    chosen = rng.sample(range(len(pairs)), 10)
+    indices = chosen + chosen[:5] + [rng.choice(chosen) for _ in range(5)]
+    rng.shuffle(indices)
+    return [(pairs[i][0], bytes(rng.randrange(256) for _ in pairs[i][1]))
+            for i in indices]
+
+
+def encode_rows(rows):
+    return struct.pack("<I", len(rows)) + b"".join(
+        struct.pack("<II", len(k), len(v)) + k + v for k, v in rows)
+
+
+def sqlite_replace(pairs, replacements, dbpath):
+    conn = sqlite3.connect(dbpath, isolation_level=None)
+    try:
+        assert conn.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
+        conn.execute("PRAGMA synchronous=FULL")
+        assert conn.execute("PRAGMA synchronous").fetchone()[0] == 2
+        conn.execute("CREATE TABLE kv(k BLOB PRIMARY KEY,v BLOB NOT NULL) WITHOUT ROWID")
+        conn.execute("BEGIN")
+        conn.executemany("INSERT INTO kv VALUES(?,?)", pairs)
+        conn.execute("COMMIT")
+    finally:
+        conn.close()
+    conn = sqlite3.connect(dbpath, isolation_level=None)
+    timings = []
+    try:
+        assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+        conn.execute("PRAGMA synchronous=FULL")
+        assert conn.execute("PRAGMA synchronous").fetchone()[0] == 2
+        assert conn.execute("SELECT k,v FROM kv ORDER BY k").fetchall() == pairs
+        for k, v in replacements:
+            t0 = time.perf_counter_ns()
+            conn.execute("BEGIN")
+            try:
+                assert conn.execute("UPDATE kv SET v=? WHERE k=?", (v, k)).rowcount == 1
+                conn.execute("COMMIT")
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise
+            timings.append(time.perf_counter_ns() - t0)
+    finally:
+        conn.close()
+    conn = sqlite3.connect(dbpath, isolation_level=None)
+    try:
+        assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        result = conn.execute("SELECT k,v FROM kv ORDER BY k").fetchall()
+    finally:
+        conn.close()
+    return {"elapsed_ns": sum(timings), "p95_ns": percent(timings, 95),
+            "p99_ns": percent(timings, 99), "samples": len(timings),
+            "raw_call_ns": timings, "count": len(result), "digest": digest(result)}
+
+
+def run_replacement(args):
+    if args.rounds != 15 or args.rows < 10:
+        raise SystemExit("TASK-087 requires exactly 15 fresh pairs and >=10 rows")
+    binary = str(Path(args.binary).resolve())
+    report = {"task": "TASK-087", "machine": machine(), "seed": args.seed,
+              "rows": args.rows, "rounds": args.rounds, "updates": 20,
+              "value_sizes": args.value_sizes, "sqlite_sync": "FULL",
+              "sqlite_journal": "WAL", "rust_sync": "EveryBatch",
+              "command": [sys.executable, *sys.argv],
+              "baseline_context": "TASK-086 old tree: 25 appended pages, 180 keys; not a latency comparison",
+              "note": "Python sqlite3 vs native Rust, setup and reopen excluded; shared-host noise; not engine-only",
+              "results": []}
+    with tempfile.TemporaryDirectory(prefix="opdb-task087-") as home:
+        for size in args.value_sizes:
+            pairs = rows_for(args.rows, size, args.seed)
+            replacements = replacement_rows(pairs, args.seed)
+            model = dict(pairs)
+            for k, v in replacements:
+                assert k in model
+                model[k] = v
+            expected = sorted(model.items())
+            oracle = {"count": len(expected), "digest": digest(expected)}
+            data, updates = Path(home, "rows.bin"), Path(home, "updates.bin")
+            data.write_bytes(encode_rows(pairs))
+            updates.write_bytes(encode_rows(replacements))
+            input_digest = hashlib.sha256(data.read_bytes() + updates.read_bytes()).hexdigest()
+            samples = {"sqlite": [], "rust": []}
+            for run_id in range(args.rounds):
+                with tempfile.TemporaryDirectory(dir=home, prefix="pair-") as sample:
+                    order = ["rust", "sqlite"] if run_id % 2 else ["sqlite", "rust"]
+                    for contender in order:
+                        if contender == "sqlite":
+                            got = sqlite_replace(pairs, replacements, str(Path(sample, "sqlite.db")))
+                        else:
+                            command = [binary, "replace", str(data), str(updates),
+                                       str(Path(sample, "btree.pages")),
+                                       str(Path(sample, "btree.root")), "1"]
+                            got = json.loads(subprocess.check_output(command, text=True))
+                            assert len(got["pages_appended"]) == 20
+                            assert all(p > 0 for p in got["pages_appended"])
+                        assert got["count"] == oracle["count"] and got["digest"] == oracle["digest"], (
+                            contender, run_id, got, oracle)
+                        assert got["samples"] == len(got["raw_call_ns"]) == 20
+                        assert sum(got["raw_call_ns"]) == got["elapsed_ns"]
+                        assert got["p95_ns"] == percent(got["raw_call_ns"], 95)
+                        assert got["p99_ns"] == percent(got["raw_call_ns"], 99)
+                        samples[contender].append(got)
+            report["results"].append({
+                "workload": "replace", "value_bytes": size,
+                "input_sha256": input_digest, "oracle": oracle,
+                "raw_pairs": samples,
+                "summary_ns": {k: {"median": statistics.median(r["elapsed_ns"] for r in v),
+                                   "min": min(r["elapsed_ns"] for r in v),
+                                   "max": max(r["elapsed_ns"] for r in v)}
+                               for k, v in samples.items()},
+            })
+    return report
+
+
 def machine():
     cpu = "unknown"
     if Path("/proc/cpuinfo").exists():
@@ -204,5 +320,9 @@ if __name__ == "__main__":
     parser.add_argument("--batch", type=int, default=12)
     parser.add_argument("--seed", type=int, default=82021)
     parser.add_argument("--value-sizes", type=int, nargs="+", default=[16, 256])
+    parser.add_argument("--replacement", action="store_true")
     arguments = parser.parse_args()
-    print("TASK_082_JSON=" + json.dumps(run(arguments), sort_keys=True))
+    if arguments.replacement:
+        print("TASK_087_JSON=" + json.dumps(run_replacement(arguments), sort_keys=True))
+    else:
+        print("TASK_082_JSON=" + json.dumps(run(arguments), sort_keys=True))
