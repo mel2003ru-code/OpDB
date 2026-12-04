@@ -42,6 +42,17 @@ pub struct PersistentBTree {
 }
 
 impl PersistentBTree {
+    /// Cache configuration does not change committed state or clear poisoning.
+    pub fn configure_page_cache(&mut self, policy: crate::btree_disk::CachePolicy, budget_bytes: usize) -> Result<()> {
+        self.ensure_healthy()?;
+        self.publisher.configure_page_cache(policy, budget_bytes)?;
+        Ok(())
+    }
+
+    pub fn page_cache_stats(&self) -> crate::btree_disk::PageCacheStats {
+        self.publisher.page_cache_stats()
+    }
+
     pub fn create(page_path: impl AsRef<Path>, manifest_path: impl AsRef<Path>) -> Result<Self> {
         let mut publisher = RootPublisher::create(page_path, manifest_path)?;
         let id = publisher.allocate_page_id()?;
