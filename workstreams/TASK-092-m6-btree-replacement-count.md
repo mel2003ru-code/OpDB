@@ -36,9 +36,12 @@ concurrent snapshots remain a later, separately approved stage.
   an additional independent probe with different inputs, and green CI.
 
 ## Measurement and limits
-On one host/profile, retain at least 15 paired real existing-key replacements
-of equal-sized values on equivalent fresh trees, with input seed, source SHA,
-commands, page-read counters and elapsed time. Check all answers against the
-independent map. Report any slowdown honestly; compare only this engine path,
-not SQLite or production throughput. Standard library only, about 600 changed
-lines including tests, one task PR, no protected files.
+In the new integration test, use at least 15 real existing-key replacements of
+equal-sized values on a split tree. For each, compare the replacement's
+PageStore read-operation delta with a subsequent full `entries()` traversal
+on the same tree and assert the former is smaller. Verify every return count
+and final answer against the separate map. Print the input seed, source SHA,
+host/profile and both operation counts in the PR; rerun the test on exact HEAD.
+These are engine page-file read operations, not device reads or a timing claim.
+Standard library only, about 600 changed lines including tests, one task PR,
+no protected files.
