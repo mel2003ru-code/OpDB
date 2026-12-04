@@ -39,7 +39,7 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-087 M6 paired B-tree replacement vs SQLite benchmark](TASK-087-m6-btree-replacement-benchmark.md) | M6 | DONE | #251 |
 | [TASK-089 M6 release B-tree ownership despite duplicated descriptors](TASK-089-m6-btree-lock-drop.md) | M6 | DONE | #255 |
 | [TASK-088 M6 bit-identical faster page CRC32](TASK-088-m6-btree-crc32.md) | M6 | DONE | #254; no general codec speedup demonstrated |
-| [TASK-090 M6 bounded real FIFO/LRU page cache](TASK-090-m6-page-cache.md) | M6 | IN_PROGRESS | depends on TASK-088 |
+| [TASK-090 M6 bounded real FIFO/LRU page cache](TASK-090-m6-page-cache.md) | M6 | DONE | #257 |
 | [TASK-091 M6 page cache in persistent B-tree queries](TASK-091-m6-btree-page-cache.md) | M6 | READY | depends on TASK-090 |
 | [TASK-028 M6 Rust: encode and decode a write batch](TASK-028-m6-rust-batch-codec.md) | M6 | DONE | #121 |
 | [TASK-029 M4 caller-defined grouping, groups appearing and disappearing](TASK-029-m4-custom-grouping.md) | M4 | DONE | #122 |
