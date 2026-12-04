@@ -142,6 +142,16 @@ pub struct RootPublisher {
 }
 
 impl RootPublisher {
+    /// Configure the disposable PageStore cache without reviving failed publishers.
+    pub fn configure_page_cache(&mut self, policy: crate::btree_disk::CachePolicy, budget_bytes: usize) -> Result<(), ManifestError> {
+        if self.failed { return Err(ManifestError::Failed); }
+        self.pages.configure_cache(policy, budget_bytes).map_err(ManifestError::Pages)
+    }
+
+    pub fn page_cache_stats(&self) -> crate::btree_disk::PageCacheStats {
+        self.pages.cache_stats()
+    }
+
     /// Start a new experimental database. Unpublished files cannot be opened
     /// as a committed database until the initial root is published.
     pub fn create(page_path: impl AsRef<Path>, manifest_path: impl AsRef<Path>)
