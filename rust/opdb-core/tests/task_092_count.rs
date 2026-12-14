@@ -128,3 +128,35 @@ fn failed_replacement_preserves_last_acknowledged_version() {
     assert_eq!(reopened.generation(), generation);
     check(&mut reopened, &expected);
 }
+
+#[test]
+fn reopen_rejects_future_child_even_with_valid_checksum() {
+    use opdb_core::btree_disk::{decode, encode, PAGE_SIZE};
+    use opdb_core::btree_manifest::{decode_manifest, ManifestError};
+
+    let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+    let dir = Temp(std::env::temp_dir().join(format!("future-{}-{stamp}", std::process::id())));
+    fs::create_dir(&dir.0).unwrap();
+    let p = dir.0.join("pages");
+    let m = dir.0.join("manifest");
+    let mut tree = PersistentBTree::create(&p, &m).unwrap();
+    let ops: Vec<_> = (0..96u8).map(|i| Put(vec![i], vec![i; 64])).collect();
+    assert_eq!(tree.batch(&ops).unwrap(), ops.len());
+    drop(tree);
+
+    let manifest = decode_manifest(&fs::read(&m).unwrap()).unwrap();
+    let mut bytes = fs::read(&p).unwrap();
+    let root = bytes.chunks_exact(PAGE_SIZE).map(|b| decode(b).unwrap())
+        .find(|page| page.id == manifest.root_id).unwrap();
+    let child_id = root.children[0];
+    let slot = bytes.chunks_exact_mut(PAGE_SIZE)
+        .find(|b| decode(b).unwrap().id == child_id).unwrap();
+    let mut child = decode(slot).unwrap();
+    child.generation = manifest.generation + 1;
+    slot.copy_from_slice(&encode(&child).unwrap());
+    assert_eq!(decode(slot).unwrap().generation, child.generation);
+    fs::write(&p, bytes).unwrap();
+    assert!(matches!(PersistentBTree::open(&p, &m),
+        Err(PersistentError::Storage(ManifestError::InvalidGraph { page_id, .. }))
+            if page_id == child_id));
+}
