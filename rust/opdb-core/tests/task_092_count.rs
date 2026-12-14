@@ -94,3 +94,37 @@ fn committed_counts_and_path_reads() {
         }
     }
 }
+
+#[test]
+fn failed_replacement_preserves_last_acknowledged_version() {
+    let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+    let dir = Temp(std::env::temp_dir().join(format!("replace-{}-{stamp}", std::process::id())));
+    fs::create_dir(&dir.0).unwrap();
+    let p = dir.0.join("pages");
+    let m = dir.0.join("manifest");
+    let mut tree = PersistentBTree::create(&p, &m).unwrap();
+    let mut expected = Model::new();
+    for i in 0..73u8 {
+        expected.insert(vec![i, 0], vec![i; 32]);
+    }
+    let initial: Vec<_> = expected.iter().map(|(k, v)| Put(k.clone(), v.clone())).collect();
+    assert_eq!(tree.batch(&initial).unwrap(), expected.len());
+    let key = vec![37, 0];
+    assert_eq!(tree.put(key.clone(), vec![3; 32]).unwrap(), expected.insert(key.clone(), vec![3; 32]));
+    check(&mut tree, &expected);
+    let generation = tree.generation();
+    let mut injected = false;
+    let failed = tree.batch_with_hook(&[Put(key, vec![7; 32])], |step| {
+        if step == CommitBoundary::TempSynced {
+            injected = true;
+            return Err(io::Error::other("reject replacement before rename"));
+        }
+        Ok(())
+    });
+    assert!(injected && failed.is_err());
+    assert!(matches!(tree.batch(&[]), Err(PersistentError::Poisoned)));
+    drop(tree);
+    let mut reopened = PersistentBTree::open(&p, &m).unwrap();
+    assert_eq!(reopened.generation(), generation);
+    check(&mut reopened, &expected);
+}
