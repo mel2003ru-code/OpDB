@@ -565,3 +565,23 @@ impl PageStore {
         })
     }
 }
+
+#[cfg(unix)]
+impl PageStore {
+    fn read_verified_at(file: &File, offset: u64, expected_id: u64) -> Result<DiskPage, PageStoreError> {
+        use std::os::unix::fs::FileExt;
+        let mut buf = [0u8; PAGE_SIZE];
+        FileExt::read_exact_at(file, &mut buf, offset)?;
+        let page = decode(&buf)?;
+        if page.id != expected_id {
+            return Err(PageStoreError::DuplicatePageId(page.id));
+        }
+        Ok(page)
+    }
+
+    pub fn read_page_at(&self, id: u64) -> Result<DiskPage, PageStoreError> {
+        self.ensure_healthy()?;
+        let offset = *self.offsets.get(&id).ok_or(PageStoreError::UnknownPageId(id))?;
+        Self::read_verified_at(&self.file, offset, id)
+    }
+}
