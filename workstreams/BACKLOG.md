@@ -42,7 +42,7 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-090 M6 bounded real FIFO/LRU page cache](TASK-090-m6-page-cache.md) | M6 | DONE | #257 |
 | [TASK-091 M6 page cache in persistent B-tree queries](TASK-091-m6-btree-page-cache.md) | M6 | DONE | #259 |
 | [TASK-092 M6 persistent B-tree replacement count without full traversal](TASK-092-m6-btree-replacement-count.md) | M6 | DONE | #262 |
-| [TASK-093 M6 immutable page offset index](TASK-093-frozen-index.md) | M6 | READY | depends on TASK-092 |
+| [TASK-093 M6 immutable page offset index](TASK-093-frozen-index.md) | M6 | IN_PROGRESS | depends on TASK-092 |
 | [TASK-094 M6 positional verified page reads](TASK-094-positional.md) | M6 | READY | depends on TASK-093 |
 | [TASK-028 M6 Rust: encode and decode a write batch](TASK-028-m6-rust-batch-codec.md) | M6 | DONE | #121 |
 | [TASK-029 M4 caller-defined grouping, groups appearing and disappearing](TASK-029-m4-custom-grouping.md) | M4 | DONE | #122 |
