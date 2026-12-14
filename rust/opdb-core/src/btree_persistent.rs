@@ -39,6 +39,7 @@ enum PageLayout {
 pub struct PersistentBTree {
     publisher: RootPublisher,
     poisoned: bool,
+    committed_len: usize,
 }
 
 impl PersistentBTree {
@@ -59,14 +60,25 @@ impl PersistentBTree {
         publisher.publish(&[DiskPage {
             id, generation: 1, entries: Vec::new(), children: Vec::new(),
         }], id)?;
-        Ok(Self { publisher, poisoned: false })
+        Ok(Self { publisher, committed_len: 0, poisoned: false })
     }
 
     pub fn open(page_path: impl AsRef<Path>, manifest_path: impl AsRef<Path>) -> Result<Self> {
-        Ok(Self {
-            publisher: RootPublisher::open(page_path, manifest_path)?,
-            poisoned: false,
-        })
+        let mut publisher = RootPublisher::open(page_path, manifest_path)?;
+        let root = publisher.root().expect("verified manifest").root_id;
+        let committed_len = Self::count_rows(&mut publisher, root)?;
+        Ok(Self { publisher, committed_len, poisoned: false })
+    }
+
+    // Recovery verified the tree. Count internal records too, without
+    // materializing all keys and values or changing the manifest format.
+    fn count_rows(publisher: &mut RootPublisher, id: u64) -> Result<usize> {
+        let page = publisher.read_page(id)?;
+        let mut count = page.entries.len();
+        for child in page.children {
+            count += Self::count_rows(publisher, child)?;
+        }
+        Ok(count)
     }
 
     pub fn generation(&self) -> u64 {
@@ -278,7 +290,7 @@ impl PersistentBTree {
     where F: FnMut(CommitBoundary) -> io::Result<()>
     {
         self.ensure_healthy()?;
-        if ops.is_empty() { return Ok(self.entries()?.len()); }
+        if ops.is_empty() { return Ok(self.committed_len); }
 
         // Validate every incoming record before mutating any durable bytes.
         for op in ops {
@@ -300,16 +312,12 @@ impl PersistentBTree {
             let generation = self.generation().checked_add(1)
                 .ok_or(PersistentError::Storage(ManifestError::GenerationExhausted))?;
             if let Some(path) = self.plan_existing_replacement(key, value, generation)? {
-                // The v0 manifest does not store a row count. Keep the
-                // original batch return value without changing disk format;
-                // this read remains O(n) until a separately approved cache.
-                let count = self.entries()?.len();
                 let (pages, root) = self.emit_replacement_path(path, generation)?;
                 if let Err(error) = self.publisher.publish_with_hook(&pages, root, hook) {
                     self.poisoned = true;
                     return Err(PersistentError::Storage(error));
                 }
-                return Ok(count);
+                return Ok(self.committed_len);
             }
         }
 
@@ -358,7 +366,8 @@ impl PersistentBTree {
             self.poisoned = true;
             return Err(PersistentError::Storage(error));
         }
-        Ok(entries.len())
+        self.committed_len = entries.len();
+        Ok(self.committed_len)
     }
 
     /// Build a balanced on-disk B-tree with 4096-byte-checked layouts.
