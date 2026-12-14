@@ -495,3 +495,73 @@ pub fn decode(bytes: &[u8]) -> Result<DiskPage, PageError> {
     }
     Ok(page)
 }
+
+#[derive(Clone, Debug)]
+pub struct FrozenPageIndex {
+    pairs: std::sync::Arc<Vec<(u64, u64)>>,
+    allocated_bytes: usize,
+}
+
+impl FrozenPageIndex {
+    pub fn offset(&self, id: u64) -> Option<u64> {
+        self.pairs.binary_search_by_key(&id, |&(k, _)| k).ok().map(|idx| self.pairs[idx].1)
+    }
+
+    pub fn index_bytes(&self) -> usize {
+        self.allocated_bytes
+    }
+}
+
+impl PageStore {
+    pub fn frozen_index(&self, budget_bytes: usize) -> Result<FrozenPageIndex, PageStoreError> {
+        self.ensure_healthy()?;
+
+        const MAX_BUDGET: usize = 64 * 1024 * 1024;
+        if budget_bytes > MAX_BUDGET {
+            return Err(PageStoreError::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "budget exceeds 64 MiB",
+            )));
+        }
+
+        let pair_size = std::mem::size_of::<(u64, u64)>();
+        let len = self.offsets.len();
+
+        let required_bytes = len.checked_mul(pair_size).ok_or_else(|| {
+            PageStoreError::Io(std::io::Error::new(std::io::ErrorKind::Other, "overflow computing required bytes"))
+        })?;
+
+        if budget_bytes < required_bytes {
+            return Err(PageStoreError::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "insufficient budget for index",
+            )));
+        }
+
+        let mut pairs = Vec::<(u64, u64)>::new();
+        pairs.try_reserve_exact(len).map_err(|e| PageStoreError::Io(e.into()))?;
+
+        let actual_capacity_bytes = pairs.capacity().checked_mul(pair_size).ok_or_else(|| {
+            PageStoreError::Io(std::io::Error::new(std::io::ErrorKind::Other, "overflow computing capacity bytes"))
+        })?;
+
+        if actual_capacity_bytes > budget_bytes {
+            return Err(PageStoreError::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "allocated capacity exceeds budget",
+            )));
+        }
+
+        for (&id, &off) in &self.offsets {
+            pairs.push((id, off));
+        }
+
+        pairs.sort_unstable_by_key(|&(k, _)| k);
+
+        let allocated_bytes = pairs.capacity() * pair_size;
+        Ok(FrozenPageIndex {
+            pairs: std::sync::Arc::new(pairs),
+            allocated_bytes,
+        })
+    }
+}
