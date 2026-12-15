@@ -2,6 +2,8 @@
 use opdb_core::btree_disk::*;
 use std::collections::BTreeMap;
 
+fn assert_send_sync<T: Send + Sync>() {}
+
 fn sample_page(id: u64, generation: u64) -> DiskPage {
     DiskPage {
         id,
@@ -16,6 +18,7 @@ fn make_path(seed: u64) -> std::path::PathBuf {
 }
 
 fn check_seed(seed: u64) {
+    assert_send_sync::<PageReader>();
     let count = seed;
     let path = make_path(seed);
     let _ = std::fs::remove_file(&path);
@@ -32,10 +35,14 @@ fn check_seed(seed: u64) {
     store.sync().expect("sync initial");
 
     assert!(store.reader_snapshot(0).is_err());
+    let insufficient_nonzero_budget = (count as usize - 1) * std::mem::size_of::<(u64, u64)>();
+    assert!(insufficient_nonzero_budget > 0);
+    assert!(store.reader_snapshot(insufficient_nonzero_budget).is_err());
 
     let budget = 1_000_000usize;
     let old_view = store.reader_snapshot(budget).expect("old snapshot");
     assert!(old_view.index_bytes() > 0);
+    assert!(old_view.index_bytes() <= budget);
 
     let oracle = &expected;
     let (new_id, new_page) = std::thread::scope(|scope| {
