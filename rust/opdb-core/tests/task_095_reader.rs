@@ -1,6 +1,9 @@
 #![cfg(unix)]
 use opdb_core::btree_disk::*;
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Barrier;
+use std::time::{Duration, Instant};
 
 fn assert_send_sync<T: Send + Sync>() {}
 
@@ -45,24 +48,76 @@ fn check_seed(seed: u64) {
     assert!(old_view.index_bytes() <= budget);
 
     let oracle = &expected;
+    let appended = AtomicBool::new(false);
+    let synced = AtomicBool::new(false);
+    let finished = AtomicBool::new(false);
+    let before_sync: [AtomicUsize; 4] = std::array::from_fn(|_| AtomicUsize::new(0));
+    let after_sync: [AtomicUsize; 4] = std::array::from_fn(|_| AtomicUsize::new(0));
+    let checked_reads = AtomicUsize::new(0);
+    let start = Barrier::new(5);
     let (new_id, new_page) = std::thread::scope(|scope| {
-        for _ in 0..4 {
+        for worker in 0..4 {
             let reader = old_view.clone();
             let oracle_ref = oracle;
+            let start_ref = &start;
+            let appended_ref = &appended;
+            let synced_ref = &synced;
+            let finished_ref = &finished;
+            let before_ref = &before_sync[worker];
+            let after_ref = &after_sync[worker];
+            let checked_ref = &checked_reads;
             scope.spawn(move || {
-                for (id, page) in oracle_ref {
-                    let got = reader.read_page(*id).expect("thread read");
-                    assert_eq!(&got, page);
+                start_ref.wait();
+                while !finished_ref.load(Ordering::Acquire) {
+                    for (id, page) in oracle_ref {
+                        let got = reader.read_page(*id).expect("thread read");
+                        assert_eq!(&got, page);
+                        checked_ref.fetch_add(1, Ordering::Relaxed);
+                    }
+                    if appended_ref.load(Ordering::Acquire)
+                        && !synced_ref.load(Ordering::Acquire)
+                    {
+                        before_ref.fetch_add(1, Ordering::Release);
+                    }
+                    if synced_ref.load(Ordering::Acquire) {
+                        after_ref.fetch_add(1, Ordering::Release);
+                    }
+                    std::thread::yield_now();
                 }
             });
         }
 
+        start.wait();
         let id = store.allocate_page_id().expect("allocate new id");
         let page = sample_page(id, seed + 100);
         store.append_page(&page).expect("append new page");
+        appended.store(true, Ordering::Release);
+        for reads in &before_sync {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while reads.load(Ordering::Acquire) == 0 {
+                if Instant::now() >= deadline {
+                    finished.store(true, Ordering::Release);
+                    panic!("cloned reader did not read between append and sync");
+                }
+                std::thread::yield_now();
+            }
+        }
         store.sync().expect("sync new page");
+        synced.store(true, Ordering::Release);
+        for reads in &after_sync {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while reads.load(Ordering::Acquire) == 0 {
+                if Instant::now() >= deadline {
+                    finished.store(true, Ordering::Release);
+                    panic!("cloned reader did not read after sync");
+                }
+                std::thread::yield_now();
+            }
+        }
+        finished.store(true, Ordering::Release);
         (id, page)
     });
+    println!("seed={seed} concurrent_checked_reads={}", checked_reads.load(Ordering::Acquire));
 
     let mut new_expected = expected.clone();
     new_expected.insert(new_id, new_page.clone());
