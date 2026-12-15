@@ -1,0 +1,136 @@
+#![cfg(unix)]
+use opdb_core::btree_disk::*;
+use std::collections::BTreeMap;
+
+fn sample_page(id: u64, generation: u64) -> DiskPage {
+    DiskPage {
+        id,
+        generation: generation + 1,
+        entries: vec![(vec![1], vec![2])],
+        children: vec![],
+    }
+}
+
+fn make_path(seed: u64) -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("opdb-view-{}-{}", std::process::id(), seed))
+}
+
+fn check_seed(seed: u64) {
+    let count = seed;
+    let path = make_path(seed);
+    let _ = std::fs::remove_file(&path);
+
+    let mut store = PageStore::create(&path).expect("create store");
+    let mut expected: BTreeMap<u64, DiskPage> = BTreeMap::new();
+
+    for i in 0..count {
+        let id = store.allocate_page_id().expect("allocate id");
+        let page = sample_page(id, i);
+        store.append_page(&page).expect("append page");
+        expected.insert(id, page);
+    }
+    store.sync().expect("sync initial");
+
+    assert!(store.reader_snapshot(0).is_err());
+
+    let budget = 1_000_000usize;
+    let old_view = store.reader_snapshot(budget).expect("old snapshot");
+    assert!(old_view.index_bytes() > 0);
+
+    let oracle = &expected;
+    let (new_id, new_page) = std::thread::scope(|scope| {
+        for _ in 0..4 {
+            let reader = old_view.clone();
+            let oracle_ref = oracle;
+            scope.spawn(move || {
+                for (id, page) in oracle_ref {
+                    let got = reader.read_page(*id).expect("thread read");
+                    assert_eq!(&got, page);
+                }
+            });
+        }
+
+        let id = store.allocate_page_id().expect("allocate new id");
+        let page = sample_page(id, seed + 100);
+        store.append_page(&page).expect("append new page");
+        store.sync().expect("sync new page");
+        (id, page)
+    });
+
+    let mut new_expected = expected.clone();
+    new_expected.insert(new_id, new_page.clone());
+
+    assert!(matches!(
+        old_view.read_page(new_id),
+        Err(PageStoreError::UnknownPageId(id)) if id == new_id
+    ));
+
+    let new_view = store.reader_snapshot(budget).expect("new snapshot");
+    for (id, page) in &new_expected {
+        let got = new_view.read_page(*id).expect("new view read");
+        assert_eq!(&got, page);
+    }
+    assert_eq!(
+        &new_view.read_page(new_id).expect("new page read"),
+        &new_page
+    );
+
+    let last_reader = old_view.clone();
+    drop(old_view);
+    drop(new_view);
+    drop(store);
+
+    assert!(matches!(
+        PageStore::open(&path),
+        Err(PageStoreError::Busy)
+    ));
+
+    for (id, page) in &expected {
+        let got = last_reader.read_page(*id).expect("last reader old page");
+        assert_eq!(&got, page);
+    }
+    drop(last_reader);
+
+    let reopened = PageStore::open(&path).expect("reopen");
+    let reopened_reader = reopened
+        .reader_snapshot(budget)
+        .expect("reopened snapshot");
+
+    for (id, page) in &new_expected {
+        let got = reopened_reader.read_page(*id).expect("reopened read");
+        assert_eq!(&got, page);
+    }
+
+    let first_id = *expected.keys().next().expect("first id");
+    let _ = reopened_reader.read_page(first_id).expect("warm read");
+
+    let mut handle = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&path)
+        .expect("open for corruption");
+    std::io::Seek::seek(&mut handle, std::io::SeekFrom::Start(100)).expect("seek byte");
+    let mut byte = [0u8; 1];
+    std::io::Read::read_exact(&mut handle, &mut byte).expect("read byte");
+    std::io::Seek::seek(&mut handle, std::io::SeekFrom::Start(100)).expect("seek back");
+    byte[0] ^= 0xff;
+    std::io::Write::write_all(&mut handle, &byte).expect("write byte");
+    handle.sync_all().expect("sync corrupt");
+    drop(handle);
+
+    assert!(reopened_reader.read_page(first_id).is_err());
+
+    drop(reopened_reader);
+    drop(reopened);
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn reader_snapshot_seed_5() {
+    check_seed(5);
+}
+
+#[test]
+fn reader_snapshot_seed_9() {
+    check_seed(9);
+}
