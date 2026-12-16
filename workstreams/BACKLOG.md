@@ -95,4 +95,4 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-074 Rust R05 synthetic prediction admission probe](TASK-074-rust-r05-prediction-probe.md) | M6 | DONE | #219 |
 | [TASK-075 Rust R10 split-range SUM](TASK-075-rust-r10-sum.md) | M6 | DONE | #221 |
 | [TASK-076 R06 competing writers and R09 cost guard](TASK-076-r06-r09.md) | M6 | DONE | #222 |
-| [TASK-097 M2 comparable batch-write baseline](TASK-097-m2-batch-baseline.md) | M2 | READY | |
+| [TASK-097 M2 comparable batch-write baseline](TASK-097-m2-batch-baseline.md) | M2 | DONE | #274 |
