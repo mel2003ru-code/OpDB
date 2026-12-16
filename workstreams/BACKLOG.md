@@ -97,4 +97,4 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-076 R06 competing writers and R09 cost guard](TASK-076-r06-r09.md) | M6 | DONE | #222 |
 | [TASK-097 M2 comparable batch-write baseline](TASK-097-m2-batch-baseline.md) | M2 | DONE | #274 |
 | [TASK-098 M2 repeated-key batch validation cost](TASK-098-m2-batch-key-validation.md) | M2 | DONE | #277 |
-| [TASK-099 M2 repeated-key Lens group work](TASK-099-m2-batch-group-cost.md) | M2 | READY | |
+| [TASK-099 M2 repeated-key Lens group work](TASK-099-m2-batch-group-cost.md) | M2 | DONE | #278 |
