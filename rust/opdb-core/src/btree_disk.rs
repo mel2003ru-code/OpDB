@@ -169,7 +169,7 @@ impl From<PageError> for PageStoreError {
 /// decoding and validating every page. This is page storage only: no root is
 /// published and no LSM or Lens file is opened.
 pub struct PageStore {
-    file: OwnedLock,
+    file: std::sync::Arc<OwnedLock>,
     offsets: HashMap<u64, u64>,
     allocated: HashSet<u64>,
     next_id: Option<u64>,
@@ -191,7 +191,7 @@ impl PageStore {
     pub fn create(path: impl AsRef<Path>) -> Result<Self, PageStoreError> {
         let file = OpenOptions::new().read(true).write(true).create_new(true).open(path)?;
         let file = lock_page_file(file)?;
-        Ok(Self { file, offsets: HashMap::new(), allocated: HashSet::new(), next_id: Some(1), failed: false, cache: PageCache::default() })
+        Ok(Self { file: std::sync::Arc::new(file), offsets: HashMap::new(), allocated: HashSet::new(), next_id: Some(1), failed: false, cache: PageCache::default() })
     }
 
     /// Opens an existing page file, validates every page and rebuilds the ID map.
@@ -221,7 +221,7 @@ impl PageStore {
             })?;
         }
         Ok(Self {
-            file,
+            file: std::sync::Arc::new(file),
             offsets,
             allocated: HashSet::new(),
             next_id: max_id.checked_add(1),
@@ -274,7 +274,8 @@ impl PageStore {
             return Err(PageStoreError::UnexpectedFileLength { expected: offset, actual });
         }
         self.cache.clear();
-        if let Err(error) = self.file.seek(SeekFrom::Start(offset)).and_then(|_| self.file.write_all(&bytes)) {
+        let mut file: &File = &self.file;
+        if let Err(error) = file.seek(SeekFrom::Start(offset)).and_then(|_| file.write_all(&bytes)) {
             self.failed = true;
             return Err(PageStoreError::Io(error));
         }
@@ -299,9 +300,10 @@ impl PageStore {
         }
         self.cache.stats.misses = self.cache.stats.misses.saturating_add(1);
         self.cache.stats.page_file_reads = self.cache.stats.page_file_reads.saturating_add(1);
-        self.file.seek(SeekFrom::Start(offset))?;
+        let mut file: &File = &self.file;
+        file.seek(SeekFrom::Start(offset))?;
         let mut bytes = [0u8; PAGE_SIZE];
-        self.file.read_exact(&mut bytes)?;
+        file.read_exact(&mut bytes)?;
         let page = decode(&bytes)?;
         if page.id != id {
             return Err(PageStoreError::DuplicatePageId(page.id));
@@ -583,5 +585,41 @@ impl PageStore {
         self.ensure_healthy()?;
         let offset = *self.offsets.get(&id).ok_or(PageStoreError::UnknownPageId(id))?;
         Self::read_verified_at(&self.file, offset, id)
+    }
+}
+
+#[cfg(unix)]
+#[derive(Clone)]
+pub struct PageReader {
+    file: std::sync::Arc<OwnedLock>,
+    frozen: FrozenPageIndex,
+}
+
+#[cfg(unix)]
+impl PageReader {
+    pub fn index_bytes(&self) -> usize {
+        self.frozen.index_bytes()
+    }
+
+    pub fn read_page(&self, id: u64) -> Result<DiskPage, PageStoreError> {
+        let offset = match self.frozen.offset(id) {
+            Some(offset) => offset,
+            None => return Err(PageStoreError::UnknownPageId(id)),
+        };
+        PageStore::read_verified_at(&self.file, offset, id)
+    }
+}
+
+#[cfg(unix)]
+impl PageStore {
+    pub fn reader_snapshot(
+        &self,
+        index_budget_bytes: usize,
+    ) -> Result<PageReader, PageStoreError> {
+        let frozen = self.frozen_index(index_budget_bytes)?;
+        Ok(PageReader {
+            file: std::sync::Arc::clone(&self.file),
+            frozen,
+        })
     }
 }
