@@ -250,9 +250,19 @@ class TruthStore:
                     # Keep SQL writes in contiguous operation runs. executemany
                     # preserves order (including repeated keys) while avoiding
                     # one Python-to-SQLite call per operation on the Lens path.
+                    # Batch-scoped group cache: plain str keys only, fixed cap.
+                    group_cache: dict[str, str] = {}
                     write_runs = []
                     for item in checked:
-                        group = group_of(item[1])
+                        raw_key = item[1]
+                        if type(raw_key) is str:
+                            group = group_cache.get(raw_key)
+                            if group is None:
+                                group = group_of(raw_key)
+                                if len(group_cache) < 256:
+                                    group_cache[raw_key] = group
+                        else:
+                            group = group_of(raw_key)
                         delta = changes.setdefault(group, [0, 0])
                         old_length = lengths[item[1]]
                         if old_length is not None:
