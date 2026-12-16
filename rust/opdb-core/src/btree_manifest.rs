@@ -135,7 +135,7 @@ fn sync_directory(_path: &Path) -> Result<(), ManifestError> {
 /// pages file. A successful publish acknowledges an EveryBatch transaction.
 pub struct RootPublisher {
     pages: PageStore,
-    _owner_lock: OwnedLock,
+    _owner_lock: std::sync::Arc<OwnedLock>,
     manifest_path: PathBuf,
     committed: Option<RootManifest>,
     failed: bool,
@@ -173,7 +173,7 @@ impl RootPublisher {
             Err(e) => return Err(ManifestError::Io(e)),
         }
         let pages = PageStore::create(page_path)?;
-        Ok(Self { pages, _owner_lock: owner_lock, manifest_path: manifest_path.to_path_buf(), committed: None, failed: false })
+        Ok(Self { pages, _owner_lock: std::sync::Arc::new(owner_lock), manifest_path: manifest_path.to_path_buf(), committed: None, failed: false })
     }
 
     /// Reopen only an existing, structurally valid committed root. TASK-080
@@ -196,7 +196,7 @@ impl RootPublisher {
         if root.generation != manifest.generation { return Err(ManifestError::Malformed); }
         crate::btree_recovery::verify_reachable(&mut pages, manifest)?;
         Ok(Self {
-            pages, _owner_lock: owner_lock, manifest_path: manifest_path.to_path_buf(),
+            pages, _owner_lock: std::sync::Arc::new(owner_lock), manifest_path: manifest_path.to_path_buf(),
             committed: Some(manifest), failed: false,
         })
     }
@@ -285,5 +285,53 @@ impl RootPublisher {
         }
         self.committed = Some(manifest);
         Ok(manifest)
+    }
+}
+
+#[cfg(unix)]
+#[derive(Clone)]
+pub struct PinnedRoot {
+    manifest: RootManifest,
+    reader: btree_disk::PageReader,
+    _owner_lock: std::sync::Arc<OwnedLock>,
+}
+
+#[cfg(unix)]
+impl PinnedRoot {
+    pub fn root(&self) -> RootManifest {
+        self.manifest
+    }
+
+    pub fn read_page(&self, id: u64) -> Result<DiskPage, ManifestError> {
+        let page = self.reader.read_page(id)?;
+        if page.generation > self.manifest.generation {
+            return Err(ManifestError::Malformed);
+        }
+        if page.id == self.manifest.root_id && page.generation != self.manifest.generation {
+            return Err(ManifestError::Malformed);
+        }
+        Ok(page)
+    }
+}
+
+#[cfg(unix)]
+impl RootPublisher {
+    pub fn snapshot(&self, index_budget_bytes: usize) -> Result<PinnedRoot, ManifestError> {
+        if self.failed {
+            return Err(ManifestError::Failed);
+        }
+        let manifest = match self.committed {
+            Some(manifest) => manifest,
+            None => return Err(ManifestError::Malformed),
+        };
+        if manifest.generation == 0 {
+            return Err(ManifestError::Malformed);
+        }
+        let reader = self.pages.reader_snapshot(index_budget_bytes)?;
+        Ok(PinnedRoot {
+            manifest,
+            reader,
+            _owner_lock: std::sync::Arc::clone(&self._owner_lock),
+        })
     }
 }
