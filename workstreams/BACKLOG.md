@@ -45,7 +45,7 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-093 M6 immutable page offset index](TASK-093-frozen-index.md) | M6 | DONE | #264 |
 | [TASK-094 M6 positional verified page reads](TASK-094-positional.md) | M6 | DONE | #266 |
 | [TASK-095 M6 immutable shared page readers](TASK-095-page-reader.md) | M6 | DONE | #269 |
-| [TASK-096 M6 pinned published roots](TASK-096-pinned-root.md) | M6 | READY | depends on TASK-095 |
+| [TASK-096 M6 pinned published roots](TASK-096-pinned-root.md) | M6 | IN_PROGRESS | depends on TASK-095 |
 | [TASK-028 M6 Rust: encode and decode a write batch](TASK-028-m6-rust-batch-codec.md) | M6 | DONE | #121 |
 | [TASK-029 M4 caller-defined grouping, groups appearing and disappearing](TASK-029-m4-custom-grouping.md) | M4 | DONE | #122 |
 | [TASK-031 M6 Rust: list all live entries in key order](TASK-031-m6-rust-entries.md) | M6 | DONE | #123 |
