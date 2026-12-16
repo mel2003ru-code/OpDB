@@ -107,15 +107,33 @@ def _validate_ops(operations: Iterable[tuple]) -> list[tuple]:
         raise ValueError("batch exceeds 10000 operations")
     checked = []
     total_bytes = 0
+    key_cache: dict[str, str] = {}
     for item in actions:
         if not isinstance(item, tuple) or not item:
             raise ValueError("invalid operation")
         if len(item) == 3 and item[0] == "put":
-            key, value = _key(item[1]), _value(item[2])
+            raw_key = item[1]
+            if type(raw_key) is str:
+                key = key_cache.get(raw_key)
+                if key is None:
+                    key = _key(raw_key)
+                    if len(key_cache) < 256:
+                        key_cache[raw_key] = key
+            else:
+                key = _key(raw_key)
+            value = _value(item[2])
             total_bytes += len(key.encode("utf-8")) + len(value)
             checked.append(("put", key, value))
         elif len(item) == 2 and item[0] == "delete":
-            key = _key(item[1])
+            raw_key = item[1]
+            if type(raw_key) is str:
+                key = key_cache.get(raw_key)
+                if key is None:
+                    key = _key(raw_key)
+                    if len(key_cache) < 256:
+                        key_cache[raw_key] = key
+            else:
+                key = _key(raw_key)
             total_bytes += len(key.encode("utf-8"))
             checked.append(("delete", key))
         else:
