@@ -99,4 +99,4 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-098 M2 repeated-key batch validation cost](TASK-098-m2-batch-key-validation.md) | M2 | DONE | #277 |
 | [TASK-099 M2 repeated-key Lens group work](TASK-099-m2-batch-group-cost.md) | M2 | DONE | #278 |
 | [TASK-100 M2 group cardinality batch costs](TASK-100-m2-group-cardinality.md) | M2 | DONE | #280 |
-| [TASK-101 M2 mixed batch write cost](TASK-101-m2-mixed-batch-cost.md) | M2 | IN_PROGRESS | |
+| [TASK-101 M2 mixed batch write cost](TASK-101-m2-mixed-batch-cost.md) | M2 | DONE | #281 |
