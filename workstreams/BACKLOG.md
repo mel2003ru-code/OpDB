@@ -101,4 +101,4 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-100 M2 group cardinality batch costs](TASK-100-m2-group-cardinality.md) | M2 | DONE | #280 |
 | [TASK-101 M2 mixed batch write cost](TASK-101-m2-mixed-batch-cost.md) | M2 | DONE | #281 |
 | [TASK-102 M2 batch commit amortization](TASK-102-m2-batch-amortization.md) | M2 | DONE | #283 |
-| [TASK-103 M2 homogeneous Source batches](TASK-103-m2-source-batch.md) | M2 | READY | — |
+| [TASK-103 M2 homogeneous Source batches](TASK-103-m2-source-batch.md) | M2 | IN_PROGRESS | — |
