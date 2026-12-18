@@ -393,6 +393,9 @@ impl Db {
     /// Memtable first, then the tables from the newest to the oldest; the first hit wins and a tombstone
     /// ends the search with `None`.
     pub fn try_get(&self, key: &[u8]) -> Result<Option<Vec<u8>>> {
+        if self.directory_lock.is_none() {
+            return Err(Error::Closed);
+        }
         if let Some(hit) = self.mem.get(key) {
             return Ok(hit.map(|v| v.to_vec()));
         }
@@ -412,6 +415,9 @@ impl Db {
 
     /// Live entries whose key starts with `prefix`, in byte order, across the memtable and all tables.
     pub fn scan_all(&self, prefix: &[u8]) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
+        if self.directory_lock.is_none() {
+            return Err(Error::Closed);
+        }
         let mut merged: BTreeMap<Vec<u8>, Option<Vec<u8>>> = BTreeMap::new();
         for (_, table) in &self.tables {
             for (k, v) in table.iter_all()? {
@@ -431,6 +437,9 @@ impl Db {
     /// Merge lazy block cursors and the memtable; stop at limit live keys.
     /// A tombstone from the newest source suppresses all older versions.
     pub fn scan_limit(&self, prefix: &[u8], limit: usize) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
+        if self.directory_lock.is_none() {
+            return Err(Error::Closed);
+        }
         if limit == 0 { return Ok(Vec::new()); }
         let mut sources: Vec<_> = self.tables.iter()
             .map(|(_, table)| table.prefix_cursor(prefix)).collect();
