@@ -110,3 +110,5 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-109 M6 share paths for B-tree batch replacements](TASK-109-btree-batch-replacements.md) | M6 | BLOCKED_OWNER | #296 |
 | [TASK-110 M6 limited scans across overlapping SSTables](TASK-110-lsm-multiple-sst-scan.md) | M6 | DONE | #298 |
 | [TASK-111 M6 compaction crash boundaries with live WAL](TASK-111-lsm-compaction-failures.md) | M6 | DONE | #299 |
+| [TASK-113 M6 B-tree cache with a larger working set](TASK-113-btree-cache-working-set.md) | M6 | READY | |
+| [TASK-114 M6 compaction across overlapping table generations](TASK-114-lsm-compaction-overlap.md) | M6 | READY | |
