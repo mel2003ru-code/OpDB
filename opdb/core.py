@@ -290,6 +290,17 @@ class TruthStore:
                                 "DELETE FROM opdb_source_kv WHERE k=?",
                                 ((item[1],) for item in run),
                             )
+                elif len(checked) >= 2 and all(i[0] == "put" for i in checked):
+                    self._db.executemany(
+                        "INSERT INTO opdb_source_kv(k,v) VALUES (?,?) "
+                        "ON CONFLICT(k) DO UPDATE SET v=excluded.v",
+                        ((i[1], i[2]) for i in checked),
+                    )
+                elif len(checked) >= 2 and all(i[0] == "delete" for i in checked):
+                    self._db.executemany(
+                        "DELETE FROM opdb_source_kv WHERE k=?",
+                        ((i[1],) for i in checked),
+                    )
                 else:
                     for item in checked:
                         if item[0] == "put":
