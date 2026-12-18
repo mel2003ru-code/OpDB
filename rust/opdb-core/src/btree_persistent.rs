@@ -270,6 +270,120 @@ impl PersistentBTree {
         Ok((pages, new_child.expect("replacement path contains a page")))
     }
 
+    /// Read-only plan for a batch of replacements of existing keys. Each
+    /// unique key is located by binary search; shared ancestors are merged so
+    /// each modified page is copied once. Returns `None` when any key is
+    /// absent (insertion) or a modified page no longer encodes in place.
+    fn plan_existing_replacements(
+        &mut self, replacements: &[(&[u8], &[u8])], generation: u64,
+    ) -> Result<Option<Vec<(DiskPage, Vec<(usize, u64)>)>>> {
+        let mut nodes = std::collections::HashMap::<u64, (DiskPage, Vec<(usize, u64)>)>::new();
+        let mut order = Vec::<u64>::new();
+        for (key, value) in replacements {
+            let mut current_id = self.publisher.root().expect("published root").root_id;
+            let mut path = Vec::new();
+            loop {
+                let page = self.read_page(current_id)?;
+                match page.entries.binary_search_by(|(k, _)| k.as_slice().cmp(key)) {
+                    Ok(index) => {
+                        // Accumulate onto the already-planned copy of this page
+                        // when an earlier key in the batch touched it, so no
+                        // replacement is silently discarded.
+                        if let Some((stored, _)) = nodes.get_mut(&page.id) {
+                            stored.entries[index].1 = value.to_vec();
+                        } else {
+                            let mut modified = page;
+                            modified.entries[index].1 = value.to_vec();
+                            order.push(modified.id);
+                            nodes.insert(modified.id, (modified, Vec::new()));
+                        }
+                        path.push((current_id, None));
+                        break;
+                    }
+                    Err(_) if page.children.is_empty() => return Ok(None),
+                    Err(index) => {
+                        current_id = page.children[index];
+                        path.push((page.id, Some(index)));
+                    }
+                }
+            }
+            // Record the path root-first; the leaf is the last element.
+            let mut child_id = None::<u64>;
+            for (page_id, chosen_child) in path.into_iter().rev() {
+                if !nodes.contains_key(&page_id) {
+                    let page = self.read_page(page_id)?;
+                    order.push(page_id);
+                    nodes.insert(page_id, (page, Vec::new()));
+                }
+                let entry = nodes.get_mut(&page_id).expect("planned page");
+                if let Some(index) = chosen_child {
+                    let new_child = child_id.expect("new child page");
+                    if !entry.1.iter().any(|(slot, _)| *slot == index) {
+                        entry.1.push((index, new_child));
+                    }
+                }
+                child_id = Some(page_id);
+            }
+        }
+        // Validate every accumulated page against the real codec before any
+        // page ID is allocated. Any overflow falls back to the full rebuild.
+        for (page, _) in nodes.values() {
+            let mut sample = page.clone();
+            let old_id = sample.id;
+            sample.id = 1; // same encoded width as every real page ID
+            sample.generation = generation;
+            let fits = btree_disk::encode(&sample).is_ok();
+            sample.id = old_id;
+            if !fits { return Ok(None); }
+        }
+        // Emit deepest pages first so every parent can reference its new
+        // children. `order` is root-first, so reverse it; within a level,
+        // sort by depth so a parent never precedes a descendant.
+        let mut depths = std::collections::HashMap::<u64, usize>::new();
+        let mut stack = vec![(self.publisher.root().expect("published root").root_id, 0usize)];
+        while let Some((id, depth)) = stack.pop() {
+            if depths.insert(id, depth).is_some() { continue; }
+            if let Some((page, _)) = nodes.get(&id) {
+                for child in &page.children {
+                    stack.push((*child, depth + 1));
+                }
+            }
+        }
+        let mut merged = Vec::with_capacity(order.len());
+        for page_id in order.into_iter().rev() {
+            merged.push(nodes.remove(&page_id).expect("planned page"));
+        }
+        merged.sort_by(|a, b| {
+            depths.get(&b.0.id).copied().unwrap_or(0)
+                .cmp(&depths.get(&a.0.id).copied().unwrap_or(0))
+        });
+        Ok(Some(merged))
+    }
+
+    /// Emit a merged replacement plan bottom-up. Each modified page is
+    /// allocated once; unmodified siblings keep their original page IDs.
+    fn emit_replacement_plan(
+        &mut self, plan: Vec<(DiskPage, Vec<(usize, u64)>)>, generation: u64,
+    ) -> Result<(Vec<DiskPage>, u64)> {
+        let mut pages = Vec::with_capacity(plan.len());
+        let mut new_ids = std::collections::HashMap::<u64, u64>::new();
+        let mut root = None::<u64>;
+        for (mut page, children) in plan {
+            for (slot, old_child) in children {
+                let new_child = new_ids.get(&old_child).copied()
+                    .expect("child page emitted before parent");
+                page.children[slot] = new_child;
+            }
+            page.generation = generation;
+            let old_id = page.id;
+            page.id = self.publisher.allocate_page_id()?;
+            new_ids.insert(old_id, page.id);
+            root = Some(page.id);
+            pages.push(page);
+        }
+        Ok((pages, root.expect("replacement plan contains a page")))
+    }
+
     pub fn batch(&mut self, ops: &[Mutation]) -> Result<usize> {
         self.batch_with_hook(ops, |_| Ok(()))
     }
@@ -294,20 +408,50 @@ impl PersistentBTree {
                 }
             }
         }
-        // Fast path: exactly one replacement of an existing key. This keeps
-        // the verified disk/manifest commit protocol but appends only the
-        // modified node and its ancestors. Inserts, deletes and overflow
-        // retain the previous full-tree builder.
-        if let [Mutation::Put(key, value)] = ops {
+        // Fast path: a batch consisting only of replacements of existing
+        // keys. This keeps the verified disk/manifest commit protocol but
+        // appends only the modified pages and their shared ancestors. Inserts,
+        // deletes and overflow retain the previous full-tree builder.
+        //
+        // A single-key Put keeps the original root-to-key path: it reads only
+        // that path (so cached reads stay at zero and uncached reads equal the
+        // warmed path reads) and never walks the whole tree. Multi-key batches
+        // use the shared-ancestor planner, which reads each touched page once.
+        if ops.iter().all(|op| matches!(op, Mutation::Put(_, _))) {
             let generation = self.generation().checked_add(1)
                 .ok_or(PersistentError::Storage(ManifestError::GenerationExhausted))?;
-            if let Some(path) = self.plan_existing_replacement(key, value, generation)? {
-                let (pages, root) = self.emit_replacement_path(path, generation)?;
-                if let Err(error) = self.publisher.publish_with_hook(&pages, root, hook) {
-                    self.poisoned = true;
-                    return Err(PersistentError::Storage(error));
+            if let [Mutation::Put(key, value)] = ops {
+                if let Some(path) = self.plan_existing_replacement(key, value, generation)? {
+                    let (pages, root) = self.emit_replacement_path(path, generation)?;
+                    if let Err(error) = self.publisher.publish_with_hook(&pages, root, hook) {
+                        self.poisoned = true;
+                        return Err(PersistentError::Storage(error));
+                    }
+                    return Ok(self.committed_len);
                 }
-                return Ok(self.committed_len);
+            } else {
+                let mut scheduled: Vec<(usize, &Mutation)> = ops.iter().enumerate().collect();
+                scheduled.sort_unstable_by(|(a_index, a), (b_index, b)| {
+                    Self::mutation_key(a).cmp(Self::mutation_key(b))
+                        .then(a_index.cmp(b_index))
+                });
+                let mut unique = Vec::<(&[u8], &[u8])>::with_capacity(scheduled.len());
+                for (_, mutation) in scheduled {
+                    let Mutation::Put(key, value) = mutation else { unreachable!() };
+                    if unique.last().is_some_and(|(previous, _)| *previous == key.as_slice()) {
+                        *unique.last_mut().unwrap() = (key.as_slice(), value.as_slice());
+                    } else {
+                        unique.push((key.as_slice(), value.as_slice()));
+                    }
+                }
+                if let Some(plan) = self.plan_existing_replacements(&unique, generation)? {
+                    let (pages, root) = self.emit_replacement_plan(plan, generation)?;
+                    if let Err(error) = self.publisher.publish_with_hook(&pages, root, hook) {
+                        self.poisoned = true;
+                        return Err(PersistentError::Storage(error));
+                    }
+                    return Ok(self.committed_len);
+                }
             }
         }
 
