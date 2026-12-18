@@ -104,3 +104,5 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-103 M2 homogeneous Source batches](TASK-103-m2-source-batch.md) | M2 | DONE | #285 |
 | [TASK-104 M6 concurrent pinned root reads](TASK-104-m6-concurrent-pinned-roots.md) | M6 | DONE | #288 |
 | [TASK-105 M6 pinned roots across publication failures](TASK-105-m6-pinned-failure-boundaries.md) | M6 | DONE | #289 |
+| [TASK-106 M6 LSM reads after ownership release](TASK-106-m6-lsm-closed-reads.md) | M6 | READY | |
+| [TASK-107 M6 LSM flush crash boundaries](TASK-107-m6-lsm-flush-boundaries.md) | M6 | READY | |
