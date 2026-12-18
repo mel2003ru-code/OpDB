@@ -4,6 +4,30 @@ These rules let agents develop OpDB without the owner doing routine work.
 The owner sets direction ([ROADMAP.md](ROADMAP.md)) and answers questions
 marked for them; everything else is done by agents under the rules below.
 
+## Before each cycle
+
+Read [STRATEGY.md](STRATEGY.md) in full from the current revision, then
+[ROADMAP.md](ROADMAP.md), [workstreams/BACKLOG.md](workstreams/BACKLOG.md)
+and the applicable task. Use the strategy for priorities, the roadmap for
+milestones and this file for execution and acceptance. Section 6 is a dated
+snapshot. On first use, perform the audit in sections 5 and 23. On later
+runs, refresh the facts that can change before choosing work.
+
+Check the current main SHA, CI, open PRs including drafts, the latest
+[agent journal](https://github.com/mel2003ru-code/OpDB/issues/43) and
+[execution notes](https://github.com/mel2003ru-code/OpDB/issues/81).
+A task reserved by the office executor can still be READY on main.
+Do not start a second executor or duplicate a reserved task. A reservation
+alone provides no evidence of an implementation.
+
+Prioritize Rust Core and keep Python/SQLite as the correctness reference
+where applicable. Across cycles, aim to spend 70% of effort and compute
+on engine development, 20% on research and 10% on comparisons.
+Correctness, concurrency and recovery tests count as engineering.
+Preserve the single queue, existing budget and owner decision boundaries.
+Use the isolated office runner when available. Run heavy jobs serially
+on constrained hosts and retain failed experiments.
+
 ## The cycle
 
 Each agent run does these steps in order and then stops.
@@ -43,7 +67,7 @@ address it on the same branch. Verify the new HEAD under step 1; merge only if a
 
 ### 3. Build the next task
 
-If no task pull request is open, take the first `READY` row of
+If no task pull request or active reservation exists, take the first `READY` row of
 `workstreams/BACKLOG.md`, set it to `IN_PROGRESS`, and implement its task
 file as **one** pull request against `main`. Put test results and any
 measurements, with the machine description, in the pull request text.
@@ -66,7 +90,8 @@ must not be started; ask in the journal instead.
 
 Add one comment **in Russian, in plain non-technical language** to the
 issue titled "Журнал агентов": what was merged, what was built, what is
-waiting, and any question for the owner. Three to six sentences.
+waiting, and any question for the owner. Include checks, failures, measured
+changes if any and the next step. Three to six sentences.
 
 ## Limits
 
