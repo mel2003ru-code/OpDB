@@ -64,29 +64,11 @@ impl PersistentBTree {
     }
 
     pub fn open(page_path: impl AsRef<Path>, manifest_path: impl AsRef<Path>) -> Result<Self> {
-        let mut publisher = RootPublisher::open(page_path, manifest_path)?;
-        let root = publisher.root().expect("verified manifest");
-        let committed_len = Self::count_rows(&mut publisher, root, root.root_id)?;
+        // The validated reachability traversal already counted every stored
+        // record; do not walk the tree a second time just to count rows.
+        let (publisher, committed_len) =
+            RootPublisher::open_with_row_count(page_path, manifest_path)?;
         Ok(Self { publisher, committed_len, poisoned: false })
-    }
-
-    // Recovery verified the tree. Count internal records too, without
-    // materializing all keys and values or changing the manifest format.
-    fn count_rows(publisher: &mut RootPublisher, root: RootManifest, id: u64) -> Result<usize> {
-        let page = publisher.read_page(id)?;
-        // The root must match exactly. Unmodified COW children can be older.
-        if page.generation > root.generation
-            || (id == root.root_id && page.generation != root.generation)
-        {
-            return Err(PersistentError::Storage(ManifestError::InvalidGraph {
-                page_id: id, reason: "generation mismatch during committed count",
-            }));
-        }
-        let mut count = page.entries.len();
-        for child in page.children {
-            count += Self::count_rows(publisher, root, child)?;
-        }
-        Ok(count)
     }
 
     pub fn generation(&self) -> u64 {

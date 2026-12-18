@@ -106,5 +106,5 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-105 M6 pinned roots across publication failures](TASK-105-m6-pinned-failure-boundaries.md) | M6 | DONE | #289 |
 | [TASK-106 M6 LSM reads after ownership release](TASK-106-m6-lsm-closed-reads.md) | M6 | DONE | #291 |
 | [TASK-107 M6 LSM flush crash boundaries](TASK-107-m6-lsm-flush-boundaries.md) | M6 | DONE | #292 |
-| [TASK-108 M6 avoid repeated B-tree open traversal](TASK-108-btree-open-traversal.md) | M6 | READY | |
+| [TASK-108 M6 avoid repeated B-tree open traversal](TASK-108-btree-open-traversal.md) | M6 | DONE | #295 |
 | [TASK-109 M6 share paths for B-tree batch replacements](TASK-109-btree-batch-replacements.md) | M6 | READY | |

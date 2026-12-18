@@ -14,7 +14,18 @@ pub fn verify_reachable(
     pages: &mut PageStore,
     manifest: RootManifest,
 ) -> Result<usize, ManifestError> {
+    verify_reachable_with_rows(pages, manifest).map(|(page_count, _)| page_count)
+}
+
+/// Same validation as `verify_reachable`, additionally returning the number of
+/// stored records (internal separators included) seen during that single
+/// traversal. The page-count semantics are unchanged.
+pub fn verify_reachable_with_rows(
+    pages: &mut PageStore,
+    manifest: RootManifest,
+) -> Result<(usize, usize), ManifestError> {
     let mut seen = HashSet::new();
+    let mut rows = 0usize;
     let mut leaf_depth = None::<usize>;
     let mut pending = vec![(manifest.root_id, None::<Vec<u8>>, None::<Vec<u8>>, 0usize)];
     while let Some((id, lower, upper, depth)) = pending.pop() {
@@ -31,6 +42,7 @@ pub fn verify_reachable(
                 page_id: id, reason: "generation newer than published root",
             });
         }
+        rows += page.entries.len();
         for (key, _) in &page.entries {
             if lower.as_ref().is_some_and(|lo| key <= lo)
                 || upper.as_ref().is_some_and(|hi| key >= hi)
@@ -71,5 +83,5 @@ pub fn verify_reachable(
             }
         }
     }
-    Ok(seen.len())
+    Ok((seen.len(), rows))
 }
