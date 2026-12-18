@@ -102,3 +102,5 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-101 M2 mixed batch write cost](TASK-101-m2-mixed-batch-cost.md) | M2 | DONE | #281 |
 | [TASK-102 M2 batch commit amortization](TASK-102-m2-batch-amortization.md) | M2 | DONE | #283 |
 | [TASK-103 M2 homogeneous Source batches](TASK-103-m2-source-batch.md) | M2 | DONE | #285 |
+| [TASK-104 M6 concurrent pinned root reads](TASK-104-m6-concurrent-pinned-roots.md) | M6 | READY | |
+| [TASK-105 M6 pinned roots across publication failures](TASK-105-m6-pinned-failure-boundaries.md) | M6 | READY | |
