@@ -1,17 +1,18 @@
+#![cfg(unix)]
 use opdb_core::btree_disk::DiskPage;
-use opdb_core::btree_manifest::{self, CommitBoundary, ManifestError, RootPublisher};
+use opdb_core::btree_manifest::{CommitBoundary, ManifestError, RootPublisher};
 use std::collections::BTreeMap;
 use std::env;
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 const TEST_SEED: u8 = 42;
 
-#[test]
-fn pinned_roots_survive_failed_publish_and_writer_drop() {
-    let dir = env::temp_dir().join(format!("opdb-105-{}-{}", std::process::id(), TEST_SEED));
-    fs::create_dir_all(&dir).unwrap();
+fn run_boundary_test(boundary: CommitBoundary, dir_name: &str) {
+    let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+    let dir = env::temp_dir().join(format!("{}-{}-{nonce}", dir_name, std::process::id()));
+    fs::create_dir(&dir).unwrap();
     let pages_path = dir.join("pages.bin");
     let manifest_path = dir.join("manifest.bin");
 
@@ -28,7 +29,6 @@ fn pinned_roots_survive_failed_publish_and_writer_drop() {
     assert_eq!(root1.generation, 1);
     assert_eq!(v1.root(), root1);
 
-    let last_before = *oracle.keys().last().unwrap_or(&first);
     let last_id = writer.allocate_page_id().unwrap();
     let p2 = DiskPage { id: last_id, generation: 2, entries: vec![(vec![TEST_SEED], vec![2])], children: vec![] };
     let root2 = writer.publish(&[p2.clone()], last_id).unwrap();
@@ -47,8 +47,8 @@ fn pinned_roots_survive_failed_publish_and_writer_drop() {
     // --- Inject I/O failure during publication ---
     let failed_id = writer.allocate_page_id().unwrap();
     let p3 = DiskPage { id: failed_id, generation: 3, entries: vec![(vec![TEST_SEED], vec![3])], children: vec![] };
-    let failed = writer.publish_with_hook(&[p3], failed_id, |step| {
-        if step == CommitBoundary::TempSynced {
+    let failed = writer.publish_with_hook(&[p3.clone()], failed_id, |step| {
+        if step == boundary {
             Err(io::Error::other("injected I/O failure"))
         } else {
             Ok(())
@@ -56,6 +56,8 @@ fn pinned_roots_survive_failed_publish_and_writer_drop() {
     });
     assert!(failed.is_err());
     assert!(matches!(writer.snapshot(4096), Err(ManifestError::Failed)));
+    assert!(matches!(writer.allocate_page_id(), Err(ManifestError::Failed)));
+    assert!(matches!(writer.publish(&[p3.clone()], failed_id), Err(ManifestError::Failed)));
     assert!(v2.read_page(failed_id).is_err());
 
     // --- Baseline pinned snapshots survive ---
@@ -72,13 +74,49 @@ fn pinned_roots_survive_failed_publish_and_writer_drop() {
 
     let reopened = RootPublisher::open(&pages_path, &manifest_path).unwrap();
     let restored = reopened.snapshot(4096).unwrap();
-    assert_eq!(restored.root(), root2);
+    let renamed = matches!(boundary, CommitBoundary::Renamed | CommitBoundary::DirectorySynced);
+    if renamed {
+        assert_eq!(restored.root().generation, 3);
+        assert_eq!(restored.root().root_id, failed_id);
+        oracle.insert(failed_id, p3);
+    } else {
+        assert_eq!(restored.root(), root2);
+        assert!(restored.read_page(failed_id).is_err());
+    }
     for (id, expected) in &oracle {
         assert_eq!(&restored.read_page(*id).unwrap(), expected);
     }
     drop(restored);
     drop(reopened);
+    fs::remove_dir_all(dir).unwrap();
+}
 
-    // --- Cleanup ---
-    fs::remove_dir_all(&dir).unwrap();
+#[test]
+fn pinned_roots_survive_failed_publish_and_writer_drop_pages_written() {
+    run_boundary_test(CommitBoundary::PagesWritten, "opdb-105-pages-written");
+}
+
+#[test]
+fn pinned_roots_survive_failed_publish_and_writer_drop_data_synced() {
+    run_boundary_test(CommitBoundary::DataSynced, "opdb-105-data-synced");
+}
+
+#[test]
+fn pinned_roots_survive_failed_publish_and_writer_drop_temp_written() {
+    run_boundary_test(CommitBoundary::TempWritten, "opdb-105-temp-written");
+}
+
+#[test]
+fn pinned_roots_survive_failed_publish_and_writer_drop_temp_synced() {
+    run_boundary_test(CommitBoundary::TempSynced, "opdb-105-temp-synced");
+}
+
+#[test]
+fn pinned_roots_survive_failed_publish_and_writer_drop_renamed() {
+    run_boundary_test(CommitBoundary::Renamed, "opdb-105-renamed");
+}
+
+#[test]
+fn pinned_roots_survive_failed_publish_and_writer_drop_directory_synced() {
+    run_boundary_test(CommitBoundary::DirectorySynced, "opdb-105-directory-synced");
 }
