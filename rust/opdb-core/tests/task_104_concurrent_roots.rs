@@ -28,7 +28,9 @@ fn concurrent_pinned_roots_keep_their_generation() {
         };
         let root = writer.publish(&[page.clone()], id).unwrap();
         oracle.insert(id, page);
-        let view = writer.snapshot(4096).unwrap();
+        let original_view = writer.snapshot(4096).unwrap();
+        let view = original_view.clone();
+        drop(original_view);
         let expected = oracle.clone();
         let (commands, receive) = channel::<Option<u64>>();
         let (results, result) = channel();
@@ -70,14 +72,26 @@ fn concurrent_pinned_roots_keep_their_generation() {
     for (i, (_, results, _)) in readers.iter().enumerate() {
         assert_eq!(results.recv_timeout(timeout).unwrap(), (i + 1) * 100);
     }
+    let held = writer.snapshot(4096).unwrap();
+    let last_clone = held.clone();
+    drop(held);
     drop(writer);
     assert!(matches!(RootPublisher::open(&pages, &manifest), Err(ManifestError::Busy)));
+    for (commands, _, _) in &readers {
+        commands.send(Some(0)).unwrap();
+    }
+    for (i, (_, results, _)) in readers.iter().enumerate() {
+        assert_eq!(results.recv_timeout(timeout).unwrap(), (i + 1) * 100);
+    }
     for (commands, _, _) in &readers {
         commands.send(None).unwrap();
     }
     for (_, _, handle) in readers {
         handle.join().unwrap();
     }
+    assert!(matches!(RootPublisher::open(&pages, &manifest), Err(ManifestError::Busy)));
+    assert_eq!(last_clone.root(), final_root);
+    drop(last_clone);
     let reopened = RootPublisher::open(&pages, &manifest).unwrap();
     let view = reopened.snapshot(4096).unwrap();
     assert_eq!(view.root(), final_root);
