@@ -4,6 +4,11 @@
 //! tombstones spanning block boundaries, then checks `scan_limit` against an
 //! independent `BTreeMap` oracle for binary prefixes and limits 0, 1, an exact
 //! boundary and above the result count, before and after reopen.
+//!
+//! Lazy error behavior for a later corrupt block is not exercised here: the
+//! documented public API validates every listed SSTable at `Db::open`, and no
+//! public operation makes a later block unreadable while the handle is open, so
+//! that behavior is not observable through the supported surface.
 
 use opdb_core::lsm::db::Db;
 use opdb_core::lsm::SyncPolicy;
@@ -287,7 +292,7 @@ fn scan_limit_zero_returns_empty_without_reading_blocks() {
 }
 
 #[test]
-fn scan_limit_ignores_memtable_only_keys_until_flushed() {
+fn scan_limit_includes_unflushed_memtable_writes_and_wal_replay() {
     let dir = TempDir::new();
     let mut oracle: BTreeMap<Vec<u8>, Vec<u8>> = BTreeMap::new();
     let mut db = Db::open(&dir.0, SyncPolicy::EveryBatch).expect("open");
