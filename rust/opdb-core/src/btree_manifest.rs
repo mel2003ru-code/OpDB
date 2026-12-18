@@ -176,11 +176,20 @@ impl RootPublisher {
         Ok(Self { pages, _owner_lock: std::sync::Arc::new(owner_lock), manifest_path: manifest_path.to_path_buf(), committed: None, failed: false })
     }
 
-    /// Reopen only an existing, structurally valid committed root. TASK-080
-    /// will add reachable-page traversal and crash/corruption recovery.
+    /// Reopen only an existing, structurally valid committed root. The
+    /// validated reachability traversal also counts stored records, so open
+    /// never performs a second full row traversal.
     pub fn open(page_path: impl AsRef<Path>, manifest_path: impl AsRef<Path>)
         -> Result<Self, ManifestError>
     {
+        Self::open_with_row_count(page_path, manifest_path).map(|(publisher, _)| publisher)
+    }
+
+    /// Same as `open`, additionally returning the committed row count that the
+    /// validated traversal observed. No extra page reads are performed.
+    pub fn open_with_row_count(
+        page_path: impl AsRef<Path>, manifest_path: impl AsRef<Path>,
+    ) -> Result<(Self, usize), ManifestError> {
         let page_path = page_path.as_ref();
         let manifest_path = manifest_path.as_ref();
         if page_path == manifest_path || parent(page_path) != parent(manifest_path)
@@ -194,11 +203,11 @@ impl RootPublisher {
         let manifest = decode_manifest(&data)?;
         let root = pages.read_page(manifest.root_id)?;
         if root.generation != manifest.generation { return Err(ManifestError::Malformed); }
-        crate::btree_recovery::verify_reachable(&mut pages, manifest)?;
-        Ok(Self {
+        let (_, rows) = crate::btree_recovery::verify_reachable_with_rows(&mut pages, manifest)?;
+        Ok((Self {
             pages, _owner_lock: std::sync::Arc::new(owner_lock), manifest_path: manifest_path.to_path_buf(),
             committed: Some(manifest), failed: false,
-        })
+        }, rows))
     }
 
     pub fn root(&self) -> Option<RootManifest> { self.committed }
