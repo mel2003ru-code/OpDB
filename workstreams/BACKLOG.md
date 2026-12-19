@@ -117,3 +117,5 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-117 M6 verify ranges across pinned B-tree roots](TASK-117-btree-pinned-range-graphs.md) | M6 | DONE | #307 |
 | [TASK-118 M6 ordered recovery of live WAL segments](TASK-118-lsm-live-wal-order.md) | M6 | DONE | #309 |
 | [TASK-119 M6 B-tree variable-size mutation recovery](TASK-119-btree-variable-mutations.md) | M6 | DONE | #310 |
+| [TASK-120 M6 preserve recovery files on corrupt live WAL](TASK-120-lsm-fail-closed-orphans.md) | M6 | READY | |
+| [TASK-121 M6 repeated B-tree publication recovery](TASK-121-btree-repeated-publication-failures.md) | M6 | READY | |
