@@ -114,4 +114,4 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-114 M6 compaction across overlapping table generations](TASK-114-lsm-compaction-overlap.md) | M6 | DONE | #302 |
 | [TASK-115 M6 pinned B-tree roots under distinct cache budgets](TASK-115-btree-pinned-cache-budgets.md) | M6 | DONE | #304 |
 | [TASK-116 M6 sustained LSM mixed workload and recovery](TASK-116-lsm-sustained-mixed-workload.md) | M6 | DONE | #306 |
-| [TASK-117 M6 verify ranges across pinned B-tree roots](TASK-117-btree-pinned-range-graphs.md) | M6 | READY | |
+| [TASK-117 M6 verify ranges across pinned B-tree roots](TASK-117-btree-pinned-range-graphs.md) | M6 | IN_PROGRESS | |
