@@ -69,13 +69,17 @@ impl Oracle {
 
     fn apply(&mut self, ops: &[Op]) {
         for op in ops {
-            match op {
-                Op::Put(k, v) => {
-                    self.map.insert(k.clone(), v.clone());
-                }
-                Op::Delete(k) => {
-                    self.map.remove(k);
-                }
+            self.apply_one(op);
+        }
+    }
+
+    fn apply_one(&mut self, op: &Op) {
+        match op {
+            Op::Put(k, v) => {
+                self.map.insert(k.clone(), v.clone());
+            }
+            Op::Delete(k) => {
+                self.map.remove(k);
             }
         }
     }
@@ -176,6 +180,12 @@ fn sustained_mixed_workload_across_generations_with_recovery() {
     let mut deleted_keys: Vec<Vec<u8>> = Vec::new();
 
     for generation in 0..GENERATIONS {
+        // Working copy of the oracle: updated after every operation so that
+        // repeated keys within one batch are classified by their actual
+        // transitions, not by the batch-start state.
+        let mut working = Oracle {
+            map: oracle.map.clone(),
+        };
         let mut batch: Vec<Op> = Vec::with_capacity(OPS_PER_GENERATION);
         for _ in 0..OPS_PER_GENERATION {
             let prefix = PREFIXES[rng.below(PREFIXES.len() as u64) as usize];
@@ -185,19 +195,23 @@ fn sustained_mixed_workload_across_generations_with_recovery() {
             if roll < 55 {
                 // Put or overwrite.
                 let v = value(generation, id, rng.next_u64());
-                if oracle.get(&k).is_some() {
+                if working.get(&k).is_some() {
                     overwrites += 1;
                 } else {
                     puts += 1;
                 }
-                batch.push(Op::Put(k, v));
+                let op = Op::Put(k, v);
+                working.apply_one(&op);
+                batch.push(op);
             } else if roll < 80 {
                 // Delete (may target an absent key).
-                if oracle.get(&k).is_some() {
+                if working.get(&k).is_some() {
                     deletes += 1;
                     deleted_keys.push(k.clone());
                 }
-                batch.push(Op::Delete(k));
+                let op = Op::Delete(k);
+                working.apply_one(&op);
+                batch.push(op);
             } else {
                 // Resurrection: prefer a previously deleted key, else a fresh put.
                 let target = if !deleted_keys.is_empty() && rng.below(2) == 0 {
@@ -208,12 +222,14 @@ fn sustained_mixed_workload_across_generations_with_recovery() {
                 };
                 let id = u16::from_be_bytes([target[1], target[2]]);
                 let v = value(generation, id, rng.next_u64());
-                if oracle.get(&target).is_none() {
+                if working.get(&target).is_none() {
                     resurrections += 1;
                 } else {
                     overwrites += 1;
                 }
-                batch.push(Op::Put(target, v));
+                let op = Op::Put(target, v);
+                working.apply_one(&op);
+                batch.push(op);
             }
         }
         total_ops += batch.len() as u64;
