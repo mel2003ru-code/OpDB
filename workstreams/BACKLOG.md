@@ -119,4 +119,4 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-119 M6 B-tree variable-size mutation recovery](TASK-119-btree-variable-mutations.md) | M6 | DONE | #310 |
 | [TASK-120 M6 preserve recovery files on corrupt live WAL](TASK-120-lsm-fail-closed-orphans.md) | M6 | DONE | #312 |
 | [TASK-121 M6 repeated B-tree publication recovery](TASK-121-btree-repeated-publication-failures.md) | M6 | DONE | #313 |
-| [TASK-122 M6 indexed SSTable reads under block corruption](TASK-122-lsm-sstable-corrupt-reads.md) | M6 | READY | |
+| [TASK-122 M6 indexed SSTable reads under block corruption](TASK-122-lsm-sstable-corrupt-reads.md) | M6 | IN_PROGRESS | |
