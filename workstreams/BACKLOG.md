@@ -124,4 +124,4 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-124 M6 B-tree batch validation and duplicate keys](TASK-124-btree-batch-atomic-validation.md) | M6 | DONE | #318 |
 | [TASK-125 M6 preserve recovery files when a listed SST is invalid](TASK-125-lsm-listed-table-fail-closed.md) | M6 | DONE | #320 |
 | [TASK-126 M6 pinned B-tree snapshot index budget after COW](TASK-126-btree-snapshot-index-budget.md) | M6 | DONE | #321 |
-| [TASK-127 M6 preserve recovery files on invalid LSM manifest](TASK-127-lsm-manifest-fail-closed.md) | M6 | IN_PROGRESS | |
+| [TASK-127 M6 preserve recovery files on invalid LSM manifest](TASK-127-lsm-manifest-fail-closed.md) | M6 | DONE | #323 |
