@@ -2,10 +2,53 @@
 
 - **Project:** OpDB Foundry / TASK-001 SAFETY
 - **Date:** 2026-11-08
-- **Status:** **PROPOSED / pending reconciliation with ADR-001 and Core/Quality**
+- **Status:** **REVISED RESEARCH RECORD (0.2); original PROPOSED design retained, not an accepted implementation contract**
 - **Scope:** safe admission of optional derivative data structures (Lens, secondary indexes, materialized summaries, read accelerators)
 - **Priority:** correct, reproducible query results > optimization benefit.
 - **Authority:** research proposal, **not** a change to a production OpDB system.
+
+
+## Revision 0.2 — 2026-12-16: reconciliation and research disposition
+
+**Status:** historical research proposal, revised for the accepted [ADR-001](../../../adr/ADR-001.md) and [ADR-006](../../../adr/ADR-006-trust-boundary.md). This revision records the owner's request to retire the standalone Safety research task; it is **not** an approval of the entire original Proof Gate design, a frozen API, or a verification of current Python/Rust storage. The accepted ADRs and current engine task contracts take precedence over this historical proposal. Sections 0–11 below preserve the original 2026-11-08 research record; their statements about unavailable ADR-001, the original trust policy and future work are historical, not current instructions.
+
+### Current decision and scope
+
+- Source is authoritative; derived structures are optional and disposable. Correctness and recovery of acknowledged Source writes take precedence over optimization. A detected stale or invalid Lens must not answer; use the authoritative path with the same applicable snapshot semantics. If the required Source itself is corrupt or its result cannot be established, report an explicit error rather than fabricate an answer.
+- ADR-001 is now available and was reviewed. Its seven required properties remain research/engineering obligations, not proved guarantees. ADR-006 (accepted 2026-11-10) amends requirement 5: **only OpDB API writers are supported**. Direct modification of the database file, WAL, schema, triggers or storage metadata by external processes is outside the threat model. Preserve the journal-forgery counterexample as a boundary test, not a claim that arbitrary external tampering is prevented.
+- P0 [#21](https://github.com/mel2003ru-code/OpDB/issues/21) was closed on 2026-11-10 by that explicit owner decision, not by authenticating hostile writers. Engine-owned capture must accompany mutations in the same storage transaction; no SQLite trigger-based capture is required. In the SQLite-backed engine, commit sequence and connection-local data_version mismatch are best-effort detection, followed by Lens invalidation, Source fallback and rebuild as appropriate. These checks are not authentication and do not guarantee detection of every outside change.
+- The accepted single-writer assumption means INV-14 is an engine ownership/deployment precondition, not a requirement to defeat a privileged filesystem writer. A caller assertion or digest is not a security boundary. Do not advertise safe unrestricted external writes. Do not reinstate the retired blanket P0 denial for the engine-maintained Lens solely because the original laboratory prototype used it.
+- TASK-006 / [PR #41](https://github.com/mel2003ru-code/OpDB/pull/41) is recorded DONE in the live backlog. Its opt-in aggregate Lens uses engine-maintained deltas, transactional commit_seq, publication after successful COMMIT, and invalidation on a version mismatch. Arbitrary historical Lens candidate admission remains distinct. This is a narrower approach than the original background snapshot + journal replay proposal. See [Lens 0.1](../../../LENS_0.1.md) and [TASK-006](../../../../workstreams/TASK-006-lens-0.1.md). Later persisted, numeric and Rust structures have separate task-specific durability, isolation and acceptance contracts; do not infer their correctness from this SQLite model.
+- No new global Proof Gate, handoff format, automatic release gate, or parallel Foundry development loop is proposed. Future safety fixes and measurements belong to the live engine queue under [AGENTS.md](../../../../AGENTS.md) and [BACKLOG.md](../../../../workstreams/BACKLOG.md). Do not merge unsafe optimizations or relax existing tests.
+
+### Invariant reconciliation (original IDs retained)
+
+| ID | Current interpretation | Evidence boundary |
+|---|---|---|
+| INV-01 | Source is the authority for acknowledged writes; Lens is not required for recovery. | Storage-specific durability assumptions; not native ACID proof. |
+| INV-02 | Engine-owned capture/delta and Source changes share the relevant atomic transaction; rollback publishes neither. | TASK-006 design; each storage implementation requires its own tests. |
+| INV-03 | If a replay stream is used, it must be complete, correctly ordered, tied to generation and transaction boundaries; otherwise reject/rebuild. | Historical row-event stream is not a universal commit LSN; current aggregate need not implement replay. |
+| INV-04 | Initial derivation uses a consistent snapshot; validate against independent Source semantics. | Historical prototype tested; no universal content proof. |
+| INV-05 | Incremental update must preserve semantic equivalence through all supported mutations. | Inductive obligation, independently test per Lens type. |
+| INV-06 | Use only a healthy, valid Lens for the query's visible state and supported semantics, under ADR-006 ownership assumptions. | Version/data_version alone are not semantic proof. |
+| INV-07 | Accelerated result equals authoritative result for the same visible snapshot. | Target release-blocking property, not universally proven. |
+| INV-08 | Publication has a defined atomic boundary relative to reads and commits. | Current engine contracts determine details; general linearizability unproved. |
+| INV-09 | Readers cannot observe partially changed or reclaimed Lens contents; synchronize or retain safe versions. | Immutable publication was the original model, not mandatory representation for every later engine. |
+| INV-10 | Bound replay/work and resource use; reject or defer unsafe optimization work. | Original event/time limits are lab policy, not hard real-time guarantees. |
+| INV-11 | Uncertain Lens validity means Source fallback; unhealthy required Source means explicit failure. | Must verify actual read paths; not just metadata checks. |
+| INV-12 | Recover only trusted, matching derived state; rebuild/discard if invalid. | Volatile model and opt-in persistent/native implementations have different recovery evidence. |
+| INV-13 | Do not use stale compiled plans after incompatible schema/Lens changes. | R12 regression motivates actual plan-lifecycle tests when applicable. |
+| INV-14 | Single engine-owned write domain per ADR-006; outside raw writes out of scope, cheap detection best-effort. | No protection promised against privileged tampering. |
+
+### Evidence and remaining work
+
+The 2026-11-08 isolated Python/SQLite research delivery reported 24 tests, 960 matching reads and 120 cutover attempts (92 published, 28 rejected). One passing negative test deliberately demonstrates an incorrect result with a forged journal. These are historical laboratory observations, not production acceptance. The 2026-12-16 Safety re-audit report records a repeat run of the model, plus separate additional checks; Headquarters/Quality did not independently verify the integrated current implementation as part of this revision. The original source ZIP remains a separate research artifact; this document-only revision does not import it or execute CI.
+
+Outstanding obligations remain: independent target-engine differential checks, actual concurrency/publication histories and prepared-plan invalidation where applicable, bounded resource/latency measurements, recovery and corruption tests appropriate to each engine, and explicit durability assumptions including untested physical power loss. General serializability, linearizability, native ACID, and hard timing bounds remain NOT VERIFIED. Keep the historical [integration issue #5](https://github.com/mel2003ru-code/OpDB/issues/5) and its evidence status separate; closing the standalone research issue is not a combined Quality PASS.
+
+**Disposition:** standalone Foundry TASK-001 research delivered; further work on that historical experimental design is superseded by the accepted trust boundary and current engine backlog. Retire [issue #2](https://github.com/mel2003ru-code/OpDB/issues/2) administratively as not planned/superseded, not as passing its original integrated acceptance gate. No production authorization. No changes to engine behavior or CI are made by this revision.
+
+---
 
 ## 0. Provenance and missing source material
 
