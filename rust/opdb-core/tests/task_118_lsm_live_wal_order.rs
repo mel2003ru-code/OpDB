@@ -8,7 +8,7 @@
 //! scans are compared against an independent `BTreeMap` oracle.
 
 use opdb_core::lsm::db::Db;
-use opdb_core::lsm::wal::WalWriter;
+use opdb_core::lsm::wal::{read_wal, WalWriter};
 use opdb_core::lsm::SyncPolicy;
 use opdb_core::{Error, Op};
 use std::collections::BTreeMap;
@@ -237,6 +237,8 @@ fn live_wal_segments_replay_in_order_and_repair_torn_tail() {
     assert_matches_oracle(&db, &oracle, "after repair");
 
     // Writes after repair must land in the newest live segment and survive reopens.
+    let repaired_len = fs::metadata(&newest).expect("stat repaired wal").len();
+    assert_eq!(repaired_len, torn_offset, "repair cuts the torn tail back to the last good record");
     let post_repair: Vec<Vec<Op>> = vec![
         vec![
             Op::Put(b"a1".to_vec(), b"v5".to_vec()),
@@ -251,6 +253,36 @@ fn live_wal_segments_replay_in_order_and_repair_torn_tail() {
         db.write_batch(ops).expect("write after repair");
         apply_oracle(&mut oracle, ops);
     }
+    // The post-repair batches must be appended to the newest existing segment:
+    // it grew, no new segment appeared, and replaying it yields the new batches.
+    let grown_len = fs::metadata(&newest).expect("stat newest wal").len();
+    assert!(grown_len > repaired_len, "newest segment must grow after repair");
+    let mut wal_names: Vec<String> = fs::read_dir(dir)
+        .expect("read dir")
+        .map(|e| e.expect("dir entry").file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with("wal-") && n.ends_with(".log"))
+        .collect();
+    wal_names.sort();
+    assert_eq!(
+        wal_names,
+        vec![
+            "wal-00000001.log".to_string(),
+            "wal-00000002.log".to_string(),
+            "wal-00000003.log".to_string(),
+            "wal-00000004.log".to_string(),
+        ],
+        "no additional WAL segment may appear after repair"
+    );
+    let replay = read_wal(&newest).expect("replay newest segment");
+    assert_eq!(replay.torn_tail, None, "repaired segment has no torn tail");
+    assert_eq!(replay.valid_end, grown_len, "replay consumes the whole grown segment");
+    assert_eq!(
+        replay.batches.len(),
+        4,
+        "two pre-repair batches plus two post-repair batches in the newest segment"
+    );
+    assert_eq!(replay.batches[2], post_repair[0], "first post-repair batch in newest segment");
+    assert_eq!(replay.batches[3], post_repair[1], "second post-repair batch in newest segment");
     assert_matches_oracle(&db, &oracle, "after post-repair writes");
     db.close().expect("close after repair");
     drop(db);
