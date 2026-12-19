@@ -120,5 +120,5 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-120 M6 preserve recovery files on corrupt live WAL](TASK-120-lsm-fail-closed-orphans.md) | M6 | DONE | #312 |
 | [TASK-121 M6 repeated B-tree publication recovery](TASK-121-btree-repeated-publication-failures.md) | M6 | DONE | #313 |
 | [TASK-122 M6 indexed SSTable reads under block corruption](TASK-122-lsm-sstable-corrupt-reads.md) | M6 | DONE | #315 |
-| [TASK-123 M6 fail closed on a torn non-newest WAL](TASK-123-lsm-older-torn-wal.md) | M6 | IN_PROGRESS | |
+| [TASK-123 M6 fail closed on a torn non-newest WAL](TASK-123-lsm-older-torn-wal.md) | M6 | DONE | #317 |
 | [TASK-124 M6 B-tree batch validation and duplicate keys](TASK-124-btree-batch-atomic-validation.md) | M6 | READY | |
