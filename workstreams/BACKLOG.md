@@ -115,5 +115,5 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-115 M6 pinned B-tree roots under distinct cache budgets](TASK-115-btree-pinned-cache-budgets.md) | M6 | DONE | #304 |
 | [TASK-116 M6 sustained LSM mixed workload and recovery](TASK-116-lsm-sustained-mixed-workload.md) | M6 | DONE | #306 |
 | [TASK-117 M6 verify ranges across pinned B-tree roots](TASK-117-btree-pinned-range-graphs.md) | M6 | DONE | #307 |
-| [TASK-118 M6 ordered recovery of live WAL segments](TASK-118-lsm-live-wal-order.md) | M6 | IN_PROGRESS | |
+| [TASK-118 M6 ordered recovery of live WAL segments](TASK-118-lsm-live-wal-order.md) | M6 | DONE | #309 |
 | [TASK-119 M6 B-tree variable-size mutation recovery](TASK-119-btree-variable-mutations.md) | M6 | READY | |
