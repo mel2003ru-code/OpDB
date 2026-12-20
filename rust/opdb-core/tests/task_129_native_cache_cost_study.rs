@@ -441,7 +441,7 @@ fn task_129_pinned_roots_survive_phase_changes_and_reopen() {
             .collect();
         let phase_page = DiskPage {
             id: phase_root_id,
-            generation: 3 + phase as u64,
+            generation: 2 + phase as u64,
             entries: phase_entries,
             children: Vec::new(),
         };
@@ -462,7 +462,7 @@ fn task_129_pinned_roots_survive_phase_changes_and_reopen() {
         .collect();
     let second_page = DiskPage {
         id: second_root_id,
-        generation: 6,
+        generation: 5,
         entries: second_entries,
         children: Vec::new(),
     };
