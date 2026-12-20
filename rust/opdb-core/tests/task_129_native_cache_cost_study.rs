@@ -209,6 +209,7 @@ fn run_point_phase(
     let mut times = Vec::with_capacity(keys.len());
     let baseline = tree.page_cache_stats();
     let mut pre_reset = PageCacheStats::default();
+    let mut post_reset_baseline: Option<PageCacheStats> = None;
     let begin = Instant::now();
     let half = keys.len() / 2;
     for (index, key) in keys.iter().enumerate() {
@@ -223,6 +224,9 @@ fn run_point_phase(
                 CachePolicy::Fifo
             };
             tree.configure_page_cache(policy, budget).unwrap();
+            // Reconfiguration resets the native counters; capture the fresh
+            // baseline so the post-reset delta is measured, not assumed zero.
+            post_reset_baseline = Some(tree.page_cache_stats());
             decision_ns += decide.elapsed().as_nanos();
         }
         let op = Instant::now();
@@ -234,7 +238,8 @@ fn run_point_phase(
     times.sort_unstable();
     let end = tree.page_cache_stats();
     let stats = if mode == Mode::Adaptive {
-        pre_reset.plus(&end)
+        let post = end.delta(&post_reset_baseline.expect("adaptive reconfiguration ran"));
+        pre_reset.plus(&post)
     } else {
         end.delta(&baseline)
     };
@@ -260,6 +265,7 @@ fn run_range_phase(
     let mut times = Vec::with_capacity(bounds.len());
     let baseline = tree.page_cache_stats();
     let mut pre_reset = PageCacheStats::default();
+    let mut post_reset_baseline: Option<PageCacheStats> = None;
     let begin = Instant::now();
     let half = bounds.len() / 2;
     for (index, (lower, upper)) in bounds.iter().enumerate() {
@@ -274,6 +280,9 @@ fn run_range_phase(
                 CachePolicy::Fifo
             };
             tree.configure_page_cache(policy, budget).unwrap();
+            // Reconfiguration resets the native counters; capture the fresh
+            // baseline so the post-reset delta is measured, not assumed zero.
+            post_reset_baseline = Some(tree.page_cache_stats());
             decision_ns += decide.elapsed().as_nanos();
         }
         let op = Instant::now();
@@ -289,7 +298,8 @@ fn run_range_phase(
     times.sort_unstable();
     let end = tree.page_cache_stats();
     let stats = if mode == Mode::Adaptive {
-        pre_reset.plus(&end)
+        let post = end.delta(&post_reset_baseline.expect("adaptive reconfiguration ran"));
+        pre_reset.plus(&post)
     } else {
         end.delta(&baseline)
     };
