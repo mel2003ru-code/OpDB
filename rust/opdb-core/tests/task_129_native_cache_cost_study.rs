@@ -152,9 +152,52 @@ struct PhaseResult {
     p99_ns: u128,
 }
 
+trait PhaseCacheStats {
+    fn delta(&self, before: &Self) -> Self;
+    fn plus(&self, other: &Self) -> Self;
+}
+
+impl PhaseCacheStats for PageCacheStats {
+    fn delta(&self, before: &Self) -> Self {
+        Self {
+            hits: self.hits.saturating_sub(before.hits),
+            misses: self.misses.saturating_sub(before.misses),
+            evictions: self.evictions.saturating_sub(before.evictions),
+            page_file_reads: self.page_file_reads.saturating_sub(before.page_file_reads),
+            budget_bytes: self.budget_bytes,
+            allocated_bytes: self.allocated_bytes,
+            slot_bytes: self.slot_bytes,
+            capacity_pages: self.capacity_pages,
+            cached_pages: self.cached_pages,
+        }
+    }
+
+    fn plus(&self, other: &Self) -> Self {
+        Self {
+            hits: self.hits.saturating_add(other.hits),
+            misses: self.misses.saturating_add(other.misses),
+            evictions: self.evictions.saturating_add(other.evictions),
+            page_file_reads: self.page_file_reads.saturating_add(other.page_file_reads),
+            budget_bytes: other.budget_bytes,
+            allocated_bytes: other.allocated_bytes,
+            slot_bytes: other.slot_bytes,
+            capacity_pages: other.capacity_pages,
+            cached_pages: other.cached_pages,
+        }
+    }
+}
+
 /// Bounded adaptive rule: at most one reconfiguration per phase, decided from
-/// the observed hit/miss ratio of the first half of the phase. The decision
-/// and the reconfiguration are timed and charged to `decision_ns`.
+/// the observed hit/miss ratio of the first half of the current phase. The
+/// native cache counters are cumulative until `configure_page_cache` replaces
+/// the cache and resets them, so the phase baseline is captured at phase start
+/// and the decision uses only the delta accumulated before the midpoint. The
+/// decision and the reconfiguration are timed and charged to `decision_ns`.
+///
+/// Because reconfiguration resets the counters, the reported phase stats are
+/// the sum of the pre-reset delta (baseline to reset) and the post-reset delta
+/// (reset to phase end), covering hits, misses, evictions and page_file_reads.
+/// Budget and allocation remain gauges taken at phase end.
 fn run_point_phase(
     tree: &mut PersistentBTree,
     model: &BTreeMap<Vec<u8>, Vec<u8>>,
@@ -164,14 +207,17 @@ fn run_point_phase(
 ) -> PhaseResult {
     let mut decision_ns = 0u128;
     let mut times = Vec::with_capacity(keys.len());
+    let baseline = tree.page_cache_stats();
+    let mut pre_reset = PageCacheStats::default();
     let begin = Instant::now();
     let half = keys.len() / 2;
     for (index, key) in keys.iter().enumerate() {
         if mode == Mode::Adaptive && index == half {
             let decide = Instant::now();
             let stats = tree.page_cache_stats();
-            let total = stats.hits + stats.misses;
-            let policy = if total > 0 && stats.hits * 2 < total {
+            pre_reset = stats.delta(&baseline);
+            let total = pre_reset.hits + pre_reset.misses;
+            let policy = if total > 0 && pre_reset.hits * 2 < total {
                 CachePolicy::Lru
             } else {
                 CachePolicy::Fifo
@@ -186,10 +232,16 @@ fn run_point_phase(
     }
     let elapsed_ns = begin.elapsed().as_nanos();
     times.sort_unstable();
+    let end = tree.page_cache_stats();
+    let stats = if mode == Mode::Adaptive {
+        pre_reset.plus(&end)
+    } else {
+        end.delta(&baseline)
+    };
     PhaseResult {
         elapsed_ns,
         decision_ns,
-        stats: tree.page_cache_stats(),
+        stats,
         operations: keys.len(),
         p50_ns: percentile(&times, 50),
         p95_ns: percentile(&times, 95),
@@ -206,14 +258,17 @@ fn run_range_phase(
 ) -> PhaseResult {
     let mut decision_ns = 0u128;
     let mut times = Vec::with_capacity(bounds.len());
+    let baseline = tree.page_cache_stats();
+    let mut pre_reset = PageCacheStats::default();
     let begin = Instant::now();
     let half = bounds.len() / 2;
     for (index, (lower, upper)) in bounds.iter().enumerate() {
         if mode == Mode::Adaptive && index == half {
             let decide = Instant::now();
             let stats = tree.page_cache_stats();
-            let total = stats.hits + stats.misses;
-            let policy = if total > 0 && stats.hits * 2 < total {
+            pre_reset = stats.delta(&baseline);
+            let total = pre_reset.hits + pre_reset.misses;
+            let policy = if total > 0 && pre_reset.hits * 2 < total {
                 CachePolicy::Lru
             } else {
                 CachePolicy::Fifo
@@ -232,10 +287,16 @@ fn run_range_phase(
     }
     let elapsed_ns = begin.elapsed().as_nanos();
     times.sort_unstable();
+    let end = tree.page_cache_stats();
+    let stats = if mode == Mode::Adaptive {
+        pre_reset.plus(&end)
+    } else {
+        end.delta(&baseline)
+    };
     PhaseResult {
         elapsed_ns,
         decision_ns,
-        stats: tree.page_cache_stats(),
+        stats,
         operations: bounds.len(),
         p50_ns: percentile(&times, 50),
         p95_ns: percentile(&times, 95),
