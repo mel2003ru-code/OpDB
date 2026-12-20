@@ -424,6 +424,37 @@ fn task_129_pinned_roots_survive_phase_changes_and_reopen() {
     let pinned_root: PinnedRoot = publisher.snapshot(1 << 20).unwrap();
     assert_eq!(pinned_root.root(), first_manifest);
 
+    // Distinct read phases against the pinned root while the writer advances.
+    let mut phase_model = model.clone();
+    let mut phase_roots: Vec<(PinnedRoot, BTreeMap<Vec<u8>, Vec<u8>>)> = Vec::new();
+    for phase in 0..3usize {
+        let mut phase_entries = Vec::new();
+        let mut stack = vec![pinned_root.root().root_id];
+        while let Some(id) = stack.pop() {
+            let page = pinned_root.read_page(id).unwrap();
+            if page.children.is_empty() {
+                phase_entries.extend(page.entries);
+            } else {
+                for child in page.children.iter().rev() {
+                    stack.push(*child);
+                }
+                phase_entries.extend(page.entries);
+            }
+        }
+        phase_entries.sort();
+        let mut expected_phase: Vec<(Vec<u8>, Vec<u8>)> = phase_model
+            .iter()
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
+        expected_phase.sort();
+        assert_eq!(phase_entries, expected_phase);
+        phase_roots.push((pinned_root.clone(), phase_model.clone()));
+        let extra = 96 + phase * 8;
+        for index in extra..extra + 8usize {
+            phase_model.insert(key_for(index), value_for(index, 131 + phase as u64));
+        }
+    }
+
     let mut second_model = model.clone();
     for index in 64..96usize {
         second_model.insert(key_for(index), value_for(index, 130));
@@ -441,6 +472,30 @@ fn task_129_pinned_roots_survive_phase_changes_and_reopen() {
     };
     let second_manifest = publisher.publish(&[second_page], second_root_id).unwrap();
     assert_eq!(publisher.root(), Some(second_manifest));
+
+    // Each retained pinned root still matches its own independent oracle.
+    for (root, expected_model) in &phase_roots {
+        let mut entries = Vec::new();
+        let mut stack = vec![root.root().root_id];
+        while let Some(id) = stack.pop() {
+            let page = root.read_page(id).unwrap();
+            if page.children.is_empty() {
+                entries.extend(page.entries);
+            } else {
+                for child in page.children.iter().rev() {
+                    stack.push(*child);
+                }
+                entries.extend(page.entries);
+            }
+        }
+        entries.sort();
+        let mut expected: Vec<(Vec<u8>, Vec<u8>)> = expected_model
+            .iter()
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
+        expected.sort();
+        assert_eq!(entries, expected);
+    }
 
     let mut pinned_entries = Vec::new();
     let mut stack = vec![pinned_root.root().root_id];
@@ -486,6 +541,7 @@ fn task_129_pinned_roots_survive_phase_changes_and_reopen() {
     assert_eq!(second_entries, expected_second);
 
     drop(second_snapshot);
+    drop(phase_roots);
     drop(pinned_root);
     drop(publisher);
 
