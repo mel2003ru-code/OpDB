@@ -424,38 +424,34 @@ fn task_129_pinned_roots_survive_phase_changes_and_reopen() {
     let pinned_root: PinnedRoot = publisher.snapshot(1 << 20).unwrap();
     assert_eq!(pinned_root.root(), first_manifest);
 
-    // Distinct read phases against the pinned root while the writer advances.
+    // Distinct read phases: each phase publishes a new page with its own
+    // model, snapshots it, and retains every prior snapshot with its matching
+    // immutable BTreeMap. The original pinned root stays untouched.
     let mut phase_model = model.clone();
     let mut phase_roots: Vec<(PinnedRoot, BTreeMap<Vec<u8>, Vec<u8>>)> = Vec::new();
     for phase in 0..3usize {
-        let mut phase_entries = Vec::new();
-        let mut stack = vec![pinned_root.root().root_id];
-        while let Some(id) = stack.pop() {
-            let page = pinned_root.read_page(id).unwrap();
-            if page.children.is_empty() {
-                phase_entries.extend(page.entries);
-            } else {
-                for child in page.children.iter().rev() {
-                    stack.push(*child);
-                }
-                phase_entries.extend(page.entries);
-            }
-        }
-        phase_entries.sort();
-        let mut expected_phase: Vec<(Vec<u8>, Vec<u8>)> = phase_model
-            .iter()
-            .map(|(key, value)| (key.clone(), value.clone()))
-            .collect();
-        expected_phase.sort();
-        assert_eq!(phase_entries, expected_phase);
-        phase_roots.push((pinned_root.clone(), phase_model.clone()));
         let extra = 96 + phase * 8;
         for index in extra..extra + 8usize {
             phase_model.insert(key_for(index), value_for(index, 131 + phase as u64));
         }
+        let phase_root_id = publisher.allocate_page_id().unwrap();
+        let phase_entries: Vec<(Vec<u8>, Vec<u8>)> = phase_model
+            .iter()
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
+        let phase_page = DiskPage {
+            id: phase_root_id,
+            generation: 3 + phase as u64,
+            entries: phase_entries,
+            children: Vec::new(),
+        };
+        let phase_manifest = publisher.publish(&[phase_page], phase_root_id).unwrap();
+        let phase_snapshot = publisher.snapshot(1 << 20).unwrap();
+        assert_eq!(phase_snapshot.root(), phase_manifest);
+        phase_roots.push((phase_snapshot, phase_model.clone()));
     }
 
-    let mut second_model = model.clone();
+    let mut second_model = phase_model.clone();
     for index in 64..96usize {
         second_model.insert(key_for(index), value_for(index, 130));
     }
@@ -466,7 +462,7 @@ fn task_129_pinned_roots_survive_phase_changes_and_reopen() {
         .collect();
     let second_page = DiskPage {
         id: second_root_id,
-        generation: 2,
+        generation: 6,
         entries: second_entries,
         children: Vec::new(),
     };
@@ -548,5 +544,7 @@ fn task_129_pinned_roots_survive_phase_changes_and_reopen() {
     let mut reopened = PersistentBTree::open(&page_path, &manifest_path).unwrap();
     assert_eq!(reopened.entries().unwrap(), rows(&second_model));
     assert_eq!(reopened.get(&key_for(95)).unwrap(), second_model.get(&key_for(95)).cloned());
-    assert_eq!(reopened.get(&key_for(96)).unwrap(), None);
+    assert_eq!(reopened.get(&key_for(96)).unwrap(), second_model.get(&key_for(96)).cloned());
+    assert_eq!(reopened.get(&key_for(119)).unwrap(), second_model.get(&key_for(119)).cloned());
+    assert_eq!(reopened.get(&key_for(120)).unwrap(), None);
 }
