@@ -426,12 +426,14 @@ fn task_129_pinned_roots_survive_phase_changes_and_reopen() {
 
     // Distinct read phases: each phase publishes a new page with its own
     // model, snapshots it, and retains every prior snapshot with its matching
-    // immutable BTreeMap. The original pinned root stays untouched.
+    // immutable BTreeMap. The original pinned root stays untouched. Every
+    // phase keeps the original 64 keys and only updates existing keys, so the
+    // DiskPage always fits the 4096-byte page limit.
     let mut phase_model = model.clone();
     let mut phase_roots: Vec<(PinnedRoot, BTreeMap<Vec<u8>, Vec<u8>>)> = Vec::new();
     for phase in 0..3usize {
-        let extra = 96 + phase * 8;
-        for index in extra..extra + 8usize {
+        let start = phase * 8usize;
+        for index in start..start + 8usize {
             phase_model.insert(key_for(index), value_for(index, 131 + phase as u64));
         }
         let phase_root_id = publisher.allocate_page_id().unwrap();
@@ -452,7 +454,7 @@ fn task_129_pinned_roots_survive_phase_changes_and_reopen() {
     }
 
     let mut second_model = phase_model.clone();
-    for index in 64..96usize {
+    for index in 24..64usize {
         second_model.insert(key_for(index), value_for(index, 130));
     }
     let second_root_id = publisher.allocate_page_id().unwrap();
@@ -543,8 +545,8 @@ fn task_129_pinned_roots_survive_phase_changes_and_reopen() {
 
     let mut reopened = PersistentBTree::open(&page_path, &manifest_path).unwrap();
     assert_eq!(reopened.entries().unwrap(), rows(&second_model));
-    assert_eq!(reopened.get(&key_for(95)).unwrap(), second_model.get(&key_for(95)).cloned());
-    assert_eq!(reopened.get(&key_for(96)).unwrap(), second_model.get(&key_for(96)).cloned());
-    assert_eq!(reopened.get(&key_for(119)).unwrap(), second_model.get(&key_for(119)).cloned());
-    assert_eq!(reopened.get(&key_for(120)).unwrap(), None);
+    assert_eq!(reopened.get(&key_for(23)).unwrap(), second_model.get(&key_for(23)).cloned());
+    assert_eq!(reopened.get(&key_for(24)).unwrap(), second_model.get(&key_for(24)).cloned());
+    assert_eq!(reopened.get(&key_for(63)).unwrap(), second_model.get(&key_for(63)).cloned());
+    assert_eq!(reopened.get(&key_for(64)).unwrap(), None);
 }
