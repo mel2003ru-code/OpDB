@@ -443,8 +443,7 @@ impl Db {
         if limit == 0 { return Ok(Vec::new()); }
         let mut sources: Vec<_> = self.tables.iter()
             .map(|(_, table)| table.prefix_cursor(prefix)).collect();
-        let mut mem = self.mem.iter().skip_while(|(k, _)| *k < prefix)
-            .take_while(|(k, _)| k.starts_with(prefix)).peekable();
+        let mut mem = self.mem.prefix_iter(prefix).peekable();
         let mut out = Vec::new();
         loop {
             let key = sources.iter().filter_map(|source| source.lower_bound())
@@ -481,8 +480,7 @@ impl Db {
     /// Live memtable entries whose key starts with `prefix` (the tables are NOT consulted: use `scan_all`).
     pub fn scan(&self, prefix: &[u8]) -> Vec<(Vec<u8>, Vec<u8>)> {
         self.mem
-            .iter()
-            .filter(|(k, _)| k.starts_with(prefix))
+            .prefix_iter(prefix)
             .filter_map(|(k, v)| v.map(|v| (k.to_vec(), v.to_vec())))
             .collect()
     }

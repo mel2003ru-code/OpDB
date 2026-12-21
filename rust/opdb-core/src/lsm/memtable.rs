@@ -58,6 +58,19 @@ impl Memtable {
         self.map.iter().map(|(k, v)| (k.as_slice(), v.as_deref()))
     }
 
+    /// Entries whose key starts with `prefix`, in key order, tombstones included.
+    /// Starts at the inclusive lower bound `prefix` and stops at the first key
+    /// outside the prefix, so unrelated keys are never visited.
+    pub(crate) fn prefix_iter<'a>(
+        &'a self,
+        prefix: &'a [u8],
+    ) -> impl Iterator<Item = (&'a [u8], Option<&'a [u8]>)> + 'a {
+        self.map
+            .range::<[u8], _>((std::ops::Bound::Included(prefix), std::ops::Bound::Unbounded))
+            .take_while(move |(k, _)| k.starts_with(prefix))
+            .map(|(k, v)| (k.as_slice(), v.as_deref()))
+    }
+
     /// Number of entries, tombstones included.
     pub fn len(&self) -> usize {
         self.map.len()
