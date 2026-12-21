@@ -129,4 +129,4 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-129 M6 native B-tree cache cost study](TASK-129-m6-native-cache-cost-study.md) | M6 | DONE | #326 |
 | [TASK-130 M6 M6 B-tree batch put: one path copy per batch instead of per key](TASK-130-m6-btree-batch-put-path.md) | M6 | BLOCKED_OWNER | Split into TASK-131 |
 | [TASK-131 M6 B-tree single-leaf batch replacements](TASK-131-btree-single-leaf-batch-replacements.md) | M6 | BLOCKED_OWNER | Bounded attempts exhausted |
-| [TASK-132 M6 LSM memtable prefix range scans](TASK-132-lsm-memtable-prefix-range.md) | M6 | READY | |
+| [TASK-132 M6 LSM memtable prefix range scans](TASK-132-lsm-memtable-prefix-range.md) | M6 | IN_PROGRESS | |
