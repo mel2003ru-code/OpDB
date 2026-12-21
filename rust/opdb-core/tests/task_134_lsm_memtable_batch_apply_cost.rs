@@ -27,6 +27,8 @@ fn value(index: usize) -> Vec<u8> {
 /// Builds the same batch for every size. The first operations deliberately
 /// include a duplicate key, an overwrite, and a delete of a key inserted
 /// earlier in the same batch; later operations cycle over the fixed key space.
+/// At N=1 only the first operation fits, so the duplicate/overwrite/delete
+/// edge cases are exercised by the dedicated tests and by N>=8.
 fn build_batch(n: usize) -> Vec<Op> {
     let mut ops = Vec::with_capacity(n);
     let mut i = 0usize;
@@ -134,6 +136,17 @@ fn assert_paths_agree(ops: &[Op], one_pass: &Memtable, per_op: &Memtable) {
         one_pass.approx_bytes(),
         per_op.approx_bytes(),
         "approx_bytes() differs between paths"
+    );
+
+    // Independent byte accounting: key len + value len (0 for tombstone) + 16.
+    let expected_bytes: usize = expected
+        .iter()
+        .map(|(k, v)| k.len() + v.as_ref().map_or(0, |v| v.len()) + 16)
+        .sum();
+    assert_eq!(
+        one_pass.approx_bytes(),
+        expected_bytes,
+        "approx_bytes() differs from oracle"
     );
 }
 
