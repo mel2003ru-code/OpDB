@@ -127,4 +127,5 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-127 M6 preserve recovery files on invalid LSM manifest](TASK-127-lsm-manifest-fail-closed.md) | M6 | DONE | #323 |
 | [TASK-128 M6 current LSM and SQLite paired baseline](TASK-128-m6-current-lsm-sqlite-baseline.md) | M6 | DONE | #325 |
 | [TASK-129 M6 native B-tree cache cost study](TASK-129-m6-native-cache-cost-study.md) | M6 | DONE | #326 |
-| [TASK-130 M6 M6 B-tree batch put: one path copy per batch instead of per key](TASK-130-m6-btree-batch-put-path.md) | M6 | READY | |
+| [TASK-130 M6 M6 B-tree batch put: one path copy per batch instead of per key](TASK-130-m6-btree-batch-put-path.md) | M6 | BLOCKED_OWNER | Split into TASK-131 |
+| [TASK-131 M6 B-tree single-leaf batch replacements](TASK-131-btree-single-leaf-batch-replacements.md) | M6 | READY | |
