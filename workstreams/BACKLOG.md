@@ -130,4 +130,4 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-130 M6 M6 B-tree batch put: one path copy per batch instead of per key](TASK-130-m6-btree-batch-put-path.md) | M6 | BLOCKED_OWNER | Split into TASK-131 |
 | [TASK-131 M6 B-tree single-leaf batch replacements](TASK-131-btree-single-leaf-batch-replacements.md) | M6 | BLOCKED_OWNER | Bounded attempts exhausted |
 | [TASK-132 M6 LSM memtable prefix range scans](TASK-132-lsm-memtable-prefix-range.md) | M6 | DONE | #330 |
-| [TASK-133 M6 M6 LSM: apply a write batch to the memtable in one pass](TASK-133-lsm-memtable-batch-apply.md) | M6 | IN_PROGRESS | |
+| [TASK-133 M6 M6 LSM: apply a write batch to the memtable in one pass](TASK-133-lsm-memtable-batch-apply.md) | M6 | DONE | #332 |
