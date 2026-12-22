@@ -135,3 +135,4 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-135 M6 Native LSM point-read study vs SQLite](TASK-135-native-lsm-point-read-study.md) | M6 | DONE | #337 |
 | [TASK-136 M6 LSM memtable batch apply: one BTreeMap pass with duplicate-key collapse](TASK-136-lsm-memtable-batch-apply-btreemap.md) | M6 | READY | |
 | [TASK-137 M3 external Source write while closed is detected at open and rebuilt](TASK-137-m3-external-source-write-detection.md) | M3 | READY | |
+| [TASK-138 M6 M6 LSM SSTable point lookup: binary search the index instead of scanning every entry](TASK-138-lsm-sstable-point-get-binary-search.md) | M6 | READY | |
