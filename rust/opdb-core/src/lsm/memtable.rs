@@ -39,12 +39,28 @@ impl Memtable {
     }
 
     /// Applies the operations in order.
+    ///
+    /// The batch is collapsed to the last operation per key before touching
+    /// the map, so a batch of N ops over K distinct keys performs at most K
+    /// map mutations while keeping the per-op result (later ops win).
     pub fn apply(&mut self, ops: &[Op]) {
+        if ops.is_empty() {
+            return;
+        }
+        // Last op per key: later ops overwrite earlier ones for the same key.
+        let mut last: BTreeMap<&[u8], Option<&[u8]>> = BTreeMap::new();
         for op in ops {
             match op {
-                Op::Put(k, v) => self.put(k, v),
-                Op::Delete(k) => self.delete(k),
+                Op::Put(k, v) => {
+                    last.insert(k.as_slice(), Some(v.as_slice()));
+                }
+                Op::Delete(k) => {
+                    last.insert(k.as_slice(), None);
+                }
             }
+        }
+        for (key, value) in last {
+            self.set(key, value.map(|v| v.to_vec()));
         }
     }
 
