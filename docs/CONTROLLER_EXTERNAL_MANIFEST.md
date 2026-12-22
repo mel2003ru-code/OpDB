@@ -1,6 +1,8 @@
 # Manifest: external agent controller (outside this repository)
 
 - Date: 2026-12-22
+- Owner decision (2026-12-22, issue #341): **only this manifest is published;
+  the `/opt/opdb-agent` sources are NOT copied into the repository.**
 - Status: **documentation only.** Facts below are quoted from
   [PROGRESS.md](../PROGRESS.md) (entries of 2026-11-25 and 2026-11-26) and were
   not independently re-verified while writing this file. The code itself lives

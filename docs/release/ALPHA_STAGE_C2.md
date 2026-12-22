@@ -15,8 +15,10 @@ policy PR and no open release-blocker issues. Missing data means HOLD.
 Only downstream publish-alpha gets contents:write. The job rechecks
 the live gate under its own token, rejects stale tags, unresolved
 drafts, orphan tags and future publication timestamps, and supports
-same-SHA idempotency. There is no minimum interval between qualifying
-candidates. Only v0.1.0-alpha.N prerelease tags can be made.
+same-SHA idempotency. Owner decision 2026-12-22: at most
+`max_alpha_per_utc_day` (1) alpha prerelease may be published per UTC day;
+a second qualifying candidate on the same day is a HOLD, and a release is
+meant for gated milestones only. Only v0.1.0-alpha.N prerelease tags can be made.
 It creates a draft, uploads archive, SHA256SUMS, build manifest and
 qualification report, requires GitHub asset SHA256 digests to match
 and only then publishes as prerelease with make_latest false.
