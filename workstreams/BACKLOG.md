@@ -133,3 +133,4 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-133 M6 M6 LSM: apply a write batch to the memtable in one pass](TASK-133-lsm-memtable-batch-apply.md) | M6 | BLOCKED_OWNER | #332, review rejected |
 | [TASK-134 M6 LSM memtable batch apply: measure one-pass vs per-op cost](TASK-134-lsm-memtable-batch-apply-cost.md) | M6 | DONE | #334 |
 | [TASK-135 M6 Native LSM point-read study vs SQLite](TASK-135-native-lsm-point-read-study.md) | M6 | DONE | #337 |
+| [TASK-136 M6 LSM memtable batch apply: one BTreeMap pass with duplicate-key collapse](TASK-136-lsm-memtable-batch-apply-btreemap.md) | M6 | READY | |
