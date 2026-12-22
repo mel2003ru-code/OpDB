@@ -2,11 +2,10 @@
 
 ## Status
 
-`BLOCKED_OWNER` — needs an owner decision on the trust boundary first.
-ADR-006 puts a writer that bypasses the OpDB API outside the threat model;
-ROADMAP.md M3 says "widening that scope requires an owner decision". If the
-owner agrees to widen detection (not authentication), this task becomes
-`READY`; otherwise it stays closed.
+`READY` — owner decided on 2026-12-22 to widen ADR-006 for **detection only**
+(not authentication); see `docs/adr/ADR-008-external-source-write-detection.md`.
+ADR-006's single-writer assumption stays; a privileged writer that also
+rewrites the Lens tables stays out of scope.
 
 ## Problem
 

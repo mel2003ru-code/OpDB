@@ -1,10 +1,9 @@
 # Proposal: M7 query surface and stable disk format
 
 - Date: 2026-12-22
-- Status: **PROPOSED — decision still belongs to the owner.** Not a decision,
-  not a frozen format, not an ADR. This file lives outside `docs/adr/` because
-  that directory is protected: the owner must file the accepted decision there
-  (or amend this file via an `owner-approved` PR).
+- Status: **ACCEPTED 2026-12-22 — owner decision recorded in
+  [ADR-007](adr/ADR-007-query-surface-and-disk-format.md).** The proposal text
+  below is kept as the decision brief; the accepted decision is ADR-007.
 - Related: [ROADMAP.md](../ROADMAP.md) M6/M7,
   [issue #53](https://github.com/mel2003ru-code/OpDB/issues/53) (owner decision on
   native engine), [issue #74](https://github.com/mel2003ru-code/OpDB/issues/74),
@@ -33,7 +32,7 @@ Two decisions block every M6/M7 claim:
 
 A reasonable owner choice is **B now, A as a later stage**: the engine is
 research-grade; the cheapest honest surface is the one that matches the tested
-core and leaves room.
+core and leaves room. **The owner chose B (2026-12-22, ADR-007).**
 
 ## Options for the disk format
 
@@ -44,7 +43,8 @@ core and leaves room.
 | 3 | Freeze full v1 (LSM + B-tree + page cache) | One stable surface | Huge; probably nothing is ready |
 
 Option 2 with a documented "no compatibility guarantee across alphas" banner
-is the smallest honest boundary.
+is the smallest honest boundary. **The owner chose versioned v1 for the LSM
+only (2026-12-22, ADR-007); the persistent B-tree stays unstable.**
 
 ## Recommendation (not a decision)
 

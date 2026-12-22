@@ -1,10 +1,13 @@
 # Proposal: alpha release cadence and publication rules
 
 - Date: 2026-12-22
-- Status: **PROPOSED — decision still belongs to the owner.** Nothing in this
-  file changes the release workflow or ALPHA_POLICY.json; the owner must amend
-  those (and the `.github/` workflow) separately, with the `owner-approved`
-  label, since `.github/` is a protected path.
+- Status: **ACCEPTED 2026-12-22 — owner chose: at most one alpha release per
+  day and only at gated milestones** (decision in
+  [issue #340](https://github.com/mel2003ru-code/OpDB/issues/340)). The rules
+  below are kept as the agreed text. Implementation: `cadence_hold()` in
+  `tools/alpha_release_publish.py` enforces `max_alpha_per_utc_day` (set to 1
+  in `docs/release/ALPHA_POLICY.json`); "gated milestone" remains the owner's
+  release-gate decision, not an automatic rule.
 
 ## Current state (observed)
 

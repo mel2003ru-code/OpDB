@@ -15,6 +15,42 @@ from tools.alpha_release_decision import Github, REPO, assess
 
 VERSION = re.compile(r"v0\.1\.0-alpha\.([1-9][0-9]*)\Z")
 LIMIT = 100 * 1024 * 1024
+CADENCE_KEY = "max_alpha_per_utc_day"
+DEFAULT_MAX_ALPHA_PER_UTC_DAY = 1  # owner decision 2026-12-22: at most one alpha per UTC day
+
+
+def cadence_hold(releases, now, policy):
+    """Return a HOLD reason if the daily alpha cadence is reached, else None.
+
+    Owner decision of 2026-12-22: no more than `max_alpha_per_utc_day` alpha
+    prereleases may be published per UTC calendar day. Fail closed on an
+    invalid policy value or malformed release stamp.
+    """
+    if not isinstance(releases, list):
+        return "invalid release listing"
+    limit = policy.get(CADENCE_KEY, DEFAULT_MAX_ALPHA_PER_UTC_DAY) if isinstance(policy, dict) else None
+    if type(limit) is not int or isinstance(limit, bool) or limit < 1:
+        return "invalid cadence policy: %s" % CADENCE_KEY
+    today = now.date()
+    published_today = 0
+    for item in releases:
+        if not isinstance(item, dict):
+            return "invalid release listing"
+        if not VERSION.fullmatch(item.get("tag_name", "")):
+            continue
+        stamp = item.get("published_at")
+        if not isinstance(stamp, str) or not stamp:
+            continue
+        try:
+            when = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+        except ValueError:
+            return "invalid release publication timestamp: %r" % stamp
+        if when.date() == today:
+            published_today += 1
+    if published_today >= limit:
+        return ("daily alpha cadence limit reached: %d alpha release(s) already published on %s, "
+                "maximum %d" % (published_today, today.isoformat(), limit))
+    return None
 
 
 def next_tag(releases, tags, sha, now):
@@ -98,9 +134,14 @@ def publish(sha, run_id, path, policy_file, api):
         raise ValueError("release policy/CI gate HOLD: " + json.dumps(status["reasons"]))
     releases = api.get(f"/repos/{REPO}/releases?per_page=100")
     tags = api.get(f"/repos/{REPO}/tags?per_page=100")
-    action, tag = next_tag(releases, tags, sha, datetime.now(timezone.utc))
+    now = datetime.now(timezone.utc)
+    action, tag = next_tag(releases, tags, sha, now)
     if action == "ALREADY_RELEASED":
         return {"action": action, "tag": tag, "sha": sha, "published": True}
+    policy = json.loads(Path(policy_file).read_text(encoding="utf-8"))
+    cadence = cadence_hold(releases, now, policy)
+    if cadence:
+        raise ValueError(cadence)
     if not api.ref_absent(tag):
         raise ValueError("ref collision; no tag overwrites")
     path = Path(path).resolve(strict=True)

@@ -9,5 +9,6 @@
   "power_loss_qualified": false,
   "enabled": true,
   "owner_approved": true,
-  "approval_pr": 234
+  "approval_pr": 234,
+  "max_alpha_per_utc_day": 1
 }
