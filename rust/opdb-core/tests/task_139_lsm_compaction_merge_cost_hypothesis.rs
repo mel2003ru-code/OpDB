@@ -219,8 +219,13 @@ fn shape_overlap(n: usize, per_table: u64) -> Vec<Entries> {
 }
 
 /// Shape (c): interleaved keys with tombstones, fixed seed.
+///
+/// Keys are drawn from a fixed-size key space of `per_table * n` keys, so
+/// each table holds exactly `per_table` unique keys (no duplicates within a
+/// table) and the total input entry count is predictable.
 fn shape_interleaved_tombstones(n: usize, per_table: u64, seed: u64) -> Vec<Entries> {
     let mut rng = Rng::new(seed);
+    let space = per_table * n as u64;
     let mut out = Vec::with_capacity(n);
     for t in 0..n {
         let mut keys: Vec<u64> = Vec::with_capacity(per_table as usize);
@@ -228,10 +233,20 @@ fn shape_interleaved_tombstones(n: usize, per_table: u64, seed: u64) -> Vec<Entr
         for i in 0..per_table {
             let base = i * n as u64 + t as u64;
             let jitter = rng.below(n as u64);
-            keys.push(base + jitter);
+            keys.push((base + jitter) % space);
         }
         keys.sort_unstable();
         keys.dedup();
+        // Top up to exactly `per_table` unique keys from the same key space.
+        let mut next = 0u64;
+        while (keys.len() as u64) < per_table {
+            let candidate = next % space;
+            next += 1;
+            if keys.binary_search(&candidate).is_err() {
+                keys.push(candidate);
+                keys.sort_unstable();
+            }
+        }
         let mut entries = Vec::with_capacity(keys.len());
         for k in keys {
             let tombstone = rng.below(4) == 0;
@@ -302,7 +317,9 @@ fn task_139_merge_cost_hypothesis() {
     // Output ratios confirm tombstone and duplicate handling.
     assert_eq!(disjoint.output_entries, disjoint.input_entries, "disjoint: no duplicates or tombstones");
     assert_eq!(overlap.output_entries, 5_000, "overlap: newest table wins, one entry per key");
+    assert_eq!(interleaved.input_entries, 20_000, "interleaved: predictable input entry count");
     assert!(interleaved.output_entries <= interleaved.input_entries, "interleaved: tombstones dropped");
+    assert!(interleaved.output_entries < interleaved.input_entries, "interleaved: at least one tombstone dropped");
     assert_eq!(empty_large.output_entries, 20_000, "empty table contributes nothing");
 
     // Hypothesis comparison at equal total input entries (20,000 each):
@@ -313,6 +330,8 @@ fn task_139_merge_cost_hypothesis() {
     let ratio = if d > 0.0 { o / d } else { f64::INFINITY };
     println!("disjoint vs overlap ns/input_entry ratio (overlap/disjoint): {:.3}", ratio);
     assert!(ratio.is_finite(), "timing ratio must be finite");
+    let verdict = if ratio > 2.0 { "falsified" } else { "supported" };
+    println!("TASK-139 hypothesis verdict: {}", verdict);
 
     // Failure cases: empty slice, single table, only tombstones, duplicates across all tables.
     let empty_slice: Vec<&SsTable> = Vec::new();
