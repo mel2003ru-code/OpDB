@@ -91,16 +91,25 @@ fn build_table(path: &Path, entries: &Entries) -> SsTable {
 }
 
 /// Independent oracle: newest table wins, tombstones dropped, keys ascending.
+///
+/// Tracks the highest table index that supplied each key explicitly rather
+/// than relying on insertion order, so the newest-wins rule is checked from
+/// first principles.
 fn oracle(tables: &[&SsTable]) -> Vec<(Vec<u8>, Vec<u8>)> {
-    let mut merged: BTreeMap<Vec<u8>, Option<Vec<u8>>> = BTreeMap::new();
-    for table in tables {
+    let mut winners: BTreeMap<Vec<u8>, (usize, Option<Vec<u8>>)> = BTreeMap::new();
+    for (idx, table) in tables.iter().enumerate() {
         for (k, v) in table.iter_all().expect("iter_all") {
-            merged.insert(k, v);
+            match winners.get(&k) {
+                Some((prev_idx, _)) if *prev_idx > idx => {}
+                _ => {
+                    winners.insert(k, (idx, v));
+                }
+            }
         }
     }
-    merged
+    winners
         .into_iter()
-        .filter_map(|(k, v)| v.map(|v| (k, v)))
+        .filter_map(|(k, (_, v))| v.map(|v| (k, v)))
         .collect()
 }
 
@@ -258,6 +267,12 @@ fn shape_interleaved_tombstones(n: usize, per_table: u64, seed: u64) -> Vec<Entr
             entries.push((key_of(k), v));
         }
         out.push(entries);
+    }
+    // Guard against a seed that yields no tombstones at all: force the first
+    // entry of the first table to be a tombstone so the shape always exercises
+    // tombstone dropping deterministically.
+    if let Some(first) = out.first_mut().and_then(|entries| entries.first_mut()) {
+        first.1 = None;
     }
     out
 }
