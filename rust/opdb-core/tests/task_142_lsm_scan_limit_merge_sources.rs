@@ -226,15 +226,19 @@ fn scan_limit_measurement_over_four_tables_and_memtable() {
     db.set_compaction_trigger(None);
     let mut model = Model::default();
 
-    // 4 SSTables of 2000 keys each with 50% overlapping prefixes.
+    // 4 SSTables of 2000 keys each with 50% overlapping prefixes: every
+    // table holds the shared range 0..1000 plus its own disjoint range, so
+    // each key is written by at most two tables and the overlap is exact.
     for table in 0..4usize {
-        for n in 0..2000usize {
-            let k = if n % 2 == 0 {
-                key("m/", n)
-            } else {
-                key("m/", n + 1000)
-            };
+        for n in 0..1000usize {
+            let k = key("m/", n);
             let v = value(&format!("t{table}"), n);
+            db.put(&k, &v).unwrap();
+            model.put(&k, &v);
+        }
+        for n in 0..1000usize {
+            let k = key("m/", 1000 + table * 1000 + n);
+            let v = value(&format!("t{table}"), 1000 + n);
             db.put(&k, &v).unwrap();
             model.put(&k, &v);
         }
