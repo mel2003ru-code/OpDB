@@ -436,20 +436,38 @@ impl Db {
 
     /// Merge lazy block cursors and the memtable; stop at limit live keys.
     /// A tombstone from the newest source suppresses all older versions.
+    ///
+    /// Each source keeps its own lower bound, so a merge step only advances the
+    /// source(s) that produced the chosen key instead of rescanning every source.
     pub fn scan_limit(&self, prefix: &[u8], limit: usize) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
         if self.directory_lock.is_none() {
             return Err(Error::Closed);
         }
         if limit == 0 { return Ok(Vec::new()); }
+        // Tables are stored oldest first; the newest version of a key wins.
         let mut sources: Vec<_> = self.tables.iter()
             .map(|(_, table)| table.prefix_cursor(prefix)).collect();
         let mut mem = self.mem.prefix_iter(prefix).peekable();
         let mut out = Vec::new();
         loop {
-            let key = sources.iter().filter_map(|source| source.lower_bound())
-                .chain(mem.peek().map(|(k, _)| *k))
-                .min().map(|k| k.to_vec());
+            // Find the smallest key any source can still produce. A source whose
+            // lower bound is known from the index but whose block is not loaded
+            // yet is materialized only when it is the one holding the minimum.
+            let mut key: Option<Vec<u8>> = None;
+            for source in &sources {
+                if let Some(candidate) = source.lower_bound() {
+                    if key.as_deref().map_or(true, |k| candidate < k) {
+                        key = Some(candidate.to_vec());
+                    }
+                }
+            }
+            if let Some((k, _)) = mem.peek() {
+                if key.as_deref().map_or(true, |cur| *k < cur) {
+                    key = Some(k.to_vec());
+                }
+            }
             let Some(key) = key else { break; };
+            // Load the block of the source(s) that own this key, if needed.
             let mut prepared = false;
             for source in &mut sources {
                 if source.lower_bound() == Some(key.as_slice()) && !source.has_entry() {
@@ -460,14 +478,21 @@ impl Db {
             if prepared {
                 continue;
             }
+            // Newest wins: memtable first, then tables from newest to oldest.
             let mut value = None;
-            for source in &mut sources {
-                if source.lower_bound() == Some(key.as_slice()) {
-                    value = source.pop_entry().expect("prepared cursor").1;
-                }
-            }
+            let mut decided = false;
             if mem.peek().is_some_and(|(k, _)| *k == key.as_slice()) {
                 value = mem.next().unwrap().1.map(|v| v.to_vec());
+                decided = true;
+            }
+            for source in sources.iter_mut().rev() {
+                if source.lower_bound() == Some(key.as_slice()) {
+                    let entry = source.pop_entry().expect("prepared cursor").1;
+                    if !decided {
+                        value = entry;
+                        decided = true;
+                    }
+                }
             }
             if let Some(value) = value {
                 out.push((key, value));
