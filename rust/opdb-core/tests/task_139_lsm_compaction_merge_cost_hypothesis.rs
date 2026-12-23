@@ -99,12 +99,7 @@ fn oracle(tables: &[&SsTable]) -> Vec<(Vec<u8>, Vec<u8>)> {
     let mut winners: BTreeMap<Vec<u8>, (usize, Option<Vec<u8>>)> = BTreeMap::new();
     for (idx, table) in tables.iter().enumerate() {
         for (k, v) in table.iter_all().expect("iter_all") {
-            match winners.get(&k) {
-                Some((prev_idx, _)) if *prev_idx > idx => {}
-                _ => {
-                    winners.insert(k, (idx, v));
-                }
-            }
+            winners.insert(k, (idx, v));
         }
     }
     winners
@@ -271,9 +266,23 @@ fn shape_interleaved_tombstones(n: usize, per_table: u64, seed: u64) -> Vec<Entr
     // Guard against a seed that yields no tombstones at all: force the first
     // entry of the first table to be a tombstone so the shape always exercises
     // tombstone dropping deterministically.
+    let rng_tombstones = out
+        .iter()
+        .flat_map(|entries| entries.iter())
+        .filter(|(_, v)| v.is_none())
+        .count();
     if let Some(first) = out.first_mut().and_then(|entries| entries.first_mut()) {
         first.1 = None;
     }
+    let total_tombstones = out
+        .iter()
+        .flat_map(|entries| entries.iter())
+        .filter(|(_, v)| v.is_none())
+        .count();
+    println!(
+        "interleaved_tombstones seed {:#x}: rng_tombstones={} total_tombstones={}",
+        seed, rng_tombstones, total_tombstones
+    );
     out
 }
 
@@ -347,6 +356,22 @@ fn task_139_merge_cost_hypothesis() {
     assert!(ratio.is_finite(), "timing ratio must be finite");
     let verdict = if ratio > 2.0 { "falsified" } else { "supported" };
     println!("TASK-139 hypothesis verdict: {}", verdict);
+
+    // Second falsification criterion: measured time scales with comparison
+    // count rather than total entries. Compare disjoint_2 (2 tables, 10,000
+    // input entries) against disjoint_8 (8 tables, 20,000 input entries):
+    // both have zero key comparisons (disjoint ranges), so per-entry cost
+    // should be comparable if the hypothesis holds.
+    let d2 = disjoint_2.ns_per_input_entry();
+    let d8 = disjoint_8.ns_per_input_entry();
+    let table_ratio = if d2 > 0.0 { d8 / d2 } else { f64::INFINITY };
+    println!(
+        "disjoint_2 vs disjoint_8 ns/input_entry ratio (8/2 tables): {:.3}",
+        table_ratio
+    );
+    assert!(table_ratio.is_finite(), "table-count timing ratio must be finite");
+    let scaling_verdict = if table_ratio > 2.0 { "falsified" } else { "supported" };
+    println!("TASK-139 comparison-count scaling verdict: {}", scaling_verdict);
 
     // Failure cases: empty slice, single table, only tombstones, duplicates across all tables.
     let empty_slice: Vec<&SsTable> = Vec::new();
