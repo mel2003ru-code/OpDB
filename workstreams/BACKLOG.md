@@ -138,4 +138,4 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-138 M6 M6 LSM SSTable point lookup: binary search the index instead of scanning every entry](TASK-138-lsm-sstable-point-get-binary-search.md) | M6 | READY | |
 | [TASK-139 M6 LSM compaction merge cost: falsifiable hypothesis on merge_tables allocation and scan work](TASK-139-lsm-compaction-merge-cost-hypothesis.md) | M6 | DONE | #348 |
 | [TASK-140 M6 LSM SSTable point lookup: binary search the index instead of scanning every entry](TASK-140-lsm-sstable-point-get-binary-search.md) | M6 | READY | |
-| [TASK-141 M6 LSM compaction: single-pass k-way merge instead of BTreeMap materialization](TASK-141-lsm-compaction-single-pass-merge.md) | M6 | IN_PROGRESS | |
+| [TASK-141 M6 LSM compaction: single-pass k-way merge instead of BTreeMap materialization](TASK-141-lsm-compaction-single-pass-merge.md) | M6 | DONE | #351 |
