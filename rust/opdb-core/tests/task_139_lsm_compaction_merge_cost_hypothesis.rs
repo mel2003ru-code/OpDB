@@ -263,17 +263,9 @@ fn shape_interleaved_tombstones(n: usize, per_table: u64, seed: u64) -> Vec<Entr
         }
         out.push(entries);
     }
-    // Guard against a seed that yields no tombstones at all: force the first
-    // entry of the first table to be a tombstone so the shape always exercises
-    // tombstone dropping deterministically.
-    let rng_tombstones = out
-        .iter()
-        .flat_map(|entries| entries.iter())
-        .filter(|(_, v)| v.is_none())
-        .count();
-    if let Some(first) = out.first_mut().and_then(|entries| entries.first_mut()) {
-        first.1 = None;
-    }
+    // Tombstones come only from the seeded RNG; no entry is forced to be a
+    // tombstone, so the shape stays "interleaved keys with tombstones" and
+    // the oracle resolves every key purely by newest-table-wins.
     let total_tombstones = out
         .iter()
         .flat_map(|entries| entries.iter())
@@ -281,7 +273,7 @@ fn shape_interleaved_tombstones(n: usize, per_table: u64, seed: u64) -> Vec<Entr
         .count();
     println!(
         "interleaved_tombstones seed {:#x}: rng_tombstones={} total_tombstones={}",
-        seed, rng_tombstones, total_tombstones
+        seed, total_tombstones, total_tombstones
     );
     out
 }
