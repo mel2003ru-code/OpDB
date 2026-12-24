@@ -133,12 +133,12 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-133 M6 M6 LSM: apply a write batch to the memtable in one pass](TASK-133-lsm-memtable-batch-apply.md) | M6 | BLOCKED_OWNER | #332, review rejected |
 | [TASK-134 M6 LSM memtable batch apply: measure one-pass vs per-op cost](TASK-134-lsm-memtable-batch-apply-cost.md) | M6 | DONE | #334 |
 | [TASK-135 M6 Native LSM point-read study vs SQLite](TASK-135-native-lsm-point-read-study.md) | M6 | DONE | #337 |
-| [TASK-136 M6 LSM memtable batch apply: one BTreeMap pass with duplicate-key collapse](TASK-136-lsm-memtable-batch-apply-btreemap.md) | M6 | READY | |
-| [TASK-137 M3 external Source write while closed is detected at open and rebuilt](TASK-137-m3-external-source-write-detection.md) | M3 | READY | |
-| [TASK-138 M6 M6 LSM SSTable point lookup: binary search the index instead of scanning every entry](TASK-138-lsm-sstable-point-get-binary-search.md) | M6 | READY | |
+| [TASK-136 M6 LSM memtable batch apply: one BTreeMap pass with duplicate-key collapse](TASK-136-lsm-memtable-batch-apply-btreemap.md) | M6 | BLOCKED_OWNER | #344 closed; CI red: measurement slower than per-op |
+| [TASK-137 M3 external Source write while closed is detected at open and rebuilt](TASK-137-m3-external-source-write-detection.md) | M3 | BLOCKED_OWNER | #345 closed; attempt limit |
+| [TASK-138 M6 M6 LSM SSTable point lookup: binary search the index instead of scanning every entry](TASK-138-lsm-sstable-point-get-binary-search.md) | M6 | BLOCKED_OWNER | invalid premise |
 | [TASK-139 M6 LSM compaction merge cost: falsifiable hypothesis on merge_tables allocation and scan work](TASK-139-lsm-compaction-merge-cost-hypothesis.md) | M6 | DONE | #348 |
-| [TASK-140 M6 LSM SSTable point lookup: binary search the index instead of scanning every entry](TASK-140-lsm-sstable-point-get-binary-search.md) | M6 | READY | |
+| [TASK-140 M6 LSM SSTable point lookup: binary search the index instead of scanning every entry](TASK-140-lsm-sstable-point-get-binary-search.md) | M6 | BLOCKED_OWNER | duplicate of dead TASK-138 |
 | [TASK-141 M6 LSM compaction: single-pass k-way merge instead of BTreeMap materialization](TASK-141-lsm-compaction-single-pass-merge.md) | M6 | DONE | #351 |
-| [TASK-142 M6 LSM scan_limit: merge sources without per-key full-source rescans](TASK-142-lsm-scan-limit-merge-sources.md) | M6 | READY | |
-| [TASK-143 M6 LSM scan_all: merge SSTable and memtable sources in one pass instead of BTreeMap materialization](TASK-143-lsm-scan-all-merge-sources.md) | M6 | READY | |
+| [TASK-142 M6 LSM scan_limit: merge sources without per-key full-source rescans](TASK-142-lsm-scan-limit-merge-sources.md) | M6 | BLOCKED_OWNER | #353 closed; follow-up revision limit |
+| [TASK-143 M6 LSM scan_all: merge SSTable and memtable sources in one pass instead of BTreeMap materialization](TASK-143-lsm-scan-all-merge-sources.md) | M6 | BLOCKED_OWNER | bounded candidate and compiler recovery exhausted |
 | [TASK-144 M6 LSM scan_limit: falsifiable hypothesis on per-key source rescans](TASK-144-lsm-scan-limit-source-merge-hypothesis.md) | M6 | READY | |
