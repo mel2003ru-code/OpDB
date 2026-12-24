@@ -141,4 +141,4 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-141 M6 LSM compaction: single-pass k-way merge instead of BTreeMap materialization](TASK-141-lsm-compaction-single-pass-merge.md) | M6 | DONE | #351 |
 | [TASK-142 M6 LSM scan_limit: merge sources without per-key full-source rescans](TASK-142-lsm-scan-limit-merge-sources.md) | M6 | READY | |
 | [TASK-143 M6 LSM scan_all: merge SSTable and memtable sources in one pass instead of BTreeMap materialization](TASK-143-lsm-scan-all-merge-sources.md) | M6 | READY | |
-| [TASK-144 M6 LSM scan_limit: falsifiable hypothesis on per-key source rescans](TASK-144-lsm-scan-limit-source-merge-hypothesis.md) | M6 | READY | |
+| [TASK-144 M6 LSM scan_limit: falsifiable hypothesis on per-key source rescans](TASK-144-lsm-scan-limit-source-merge-hypothesis.md) | M6 | IN_PROGRESS | |
