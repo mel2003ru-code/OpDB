@@ -142,3 +142,4 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-142 M6 LSM scan_limit: merge sources without per-key full-source rescans](TASK-142-lsm-scan-limit-merge-sources.md) | M6 | BLOCKED_OWNER | #353 closed; follow-up revision limit |
 | [TASK-143 M6 LSM scan_all: merge SSTable and memtable sources in one pass instead of BTreeMap materialization](TASK-143-lsm-scan-all-merge-sources.md) | M6 | BLOCKED_OWNER | bounded candidate and compiler recovery exhausted |
 | [TASK-144 M6 LSM scan_limit: falsifiable hypothesis on per-key source rescans](TASK-144-lsm-scan-limit-source-merge-hypothesis.md) | M6 | BLOCKED_OWNER | #357 closed; follow-up revision limit |
+| [TASK-145 M6 M6 B-tree batch: copy-on-write path for inserts and deletes](TASK-145-btree-batch-insert-cow-path.md) | M6 | READY | |
