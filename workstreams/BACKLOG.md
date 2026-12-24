@@ -140,3 +140,4 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-140 M6 LSM SSTable point lookup: binary search the index instead of scanning every entry](TASK-140-lsm-sstable-point-get-binary-search.md) | M6 | READY | |
 | [TASK-141 M6 LSM compaction: single-pass k-way merge instead of BTreeMap materialization](TASK-141-lsm-compaction-single-pass-merge.md) | M6 | DONE | #351 |
 | [TASK-142 M6 LSM scan_limit: merge sources without per-key full-source rescans](TASK-142-lsm-scan-limit-merge-sources.md) | M6 | READY | |
+| [TASK-143 M6 LSM scan_all: merge SSTable and memtable sources in one pass instead of BTreeMap materialization](TASK-143-lsm-scan-all-merge-sources.md) | M6 | READY | |
