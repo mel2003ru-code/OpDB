@@ -2,11 +2,11 @@
 
 - Milestone: M3
 - Split from: TASK-137 (see `TASK-137-m3-external-source-write-detection.md` and PR #345; this is part 2 of 3)
-- Depends on: TASK-146 (Source generation table and triggers)
+- Depends on: TASK-149 (Source generation table and triggers)
 - Deliverable: **one pull request** against `main`
 
 ## Goal
-Use the Source generation from TASK-146 in `NumericTruthStore` so an outside write to
+Use the Source generation from TASK-149 in `NumericTruthStore` so an outside write to
 `opdb_source_kv` while the store is closed is detected at the next open, and the Lens
 is rebuilt from Source. This is detection only, per ADR-008: no authentication and no
 protection against a writer that also rewrites the Lens. Existing stores must keep
