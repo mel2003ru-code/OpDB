@@ -143,6 +143,7 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-143 M6 LSM scan_all: merge SSTable and memtable sources in one pass instead of BTreeMap materialization](TASK-143-lsm-scan-all-merge-sources.md) | M6 | BLOCKED_OWNER | bounded candidate and compiler recovery exhausted |
 | [TASK-144 M6 LSM scan_limit: falsifiable hypothesis on per-key source rescans](TASK-144-lsm-scan-limit-source-merge-hypothesis.md) | M6 | BLOCKED_OWNER | #357 closed; follow-up revision limit |
 | [TASK-145 M6 M6 B-tree batch: copy-on-write path for inserts and deletes](TASK-145-btree-batch-insert-cow-path.md) | M6 | BLOCKED_OWNER | bounded candidate and compiler recovery exhausted |
-| [TASK-146 M3 Source generation counter and triggers for external writes](TASK-146-source-generation-triggers.md) | M3 | READY | |
-| [TASK-147 M3 NumericTruthStore detects stale Source generation and rebuilds the Lens](TASK-147-numeric-lens-stale-generation-detection.md) | M3 | READY | |
-| [TASK-148 M3 PersistentTruthStore detects stale Source generation and rebuilds the Lens](TASK-148-persistent-lens-stale-generation-detection.md) | M3 | READY | |
+| [TASK-146 M3 Source generation counter and triggers for external writes](TASK-146-source-generation-triggers.md) | M3 | BLOCKED_OWNER | attempt_limit |
+| [TASK-147 M3 NumericTruthStore detects stale Source generation and rebuilds the Lens](TASK-147-numeric-lens-stale-generation-detection.md) | M3 | BLOCKED_OWNER | depends on TASK-146 (blocked_owner) |
+| [TASK-148 M3 PersistentTruthStore detects stale Source generation and rebuilds the Lens](TASK-148-persistent-lens-stale-generation-detection.md) | M3 | BLOCKED_OWNER | depends on TASK-146 (blocked_owner) |
+| [TASK-149 M3 Source generation counter and triggers for external writes](TASK-149-source-generation-triggers.md) | M3 | READY | replaces TASK-146 |
