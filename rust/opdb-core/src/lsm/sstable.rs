@@ -456,7 +456,32 @@ impl SsTable {
         }
     }
 
-    fn read_block(&self, i: usize) -> Result<Vec<Entry>> {
+    fn crc32_fast(data: &[u8]) -> u32 {
+        use std::sync::OnceLock;
+        static TABLE: OnceLock<[u32; 256]> = OnceLock::new();
+        let table = TABLE.get_or_init(|| {
+            let mut table = [0u32; 256];
+            let mut i = 0usize;
+            while i < 256 {
+                let mut c = i as u32;
+                let mut bit = 0;
+                while bit < 8 {
+                    c = if c & 1 == 1 { (c >> 1) ^ 0xEDB8_8320 } else { c >> 1 };
+                    bit += 1;
+                }
+                table[i] = c;
+                i += 1;
+            }
+            table
+        });
+        let mut crc = !0u32;
+        for &b in data {
+            crc = (crc >> 8) ^ table[((crc ^ (b as u32)) & 0xff) as usize];
+        }
+        !crc
+    }
+
+    fn read_block_body(&self, i: usize) -> Result<Vec<u8>> {
         let e = &self.index[i];
         let mut raw = vec![0u8; e.len as usize];
         {
@@ -466,9 +491,15 @@ impl SsTable {
         }
         let bad = Error::Corrupt { offset: e.offset };
         let (body, crc) = raw.split_at(raw.len() - 4);
-        if crc32(body) != u32_at(crc, 0) {
+        if Self::crc32_fast(body) != u32_at(crc, 0) {
             return Err(bad);
         }
+        Ok(body.to_vec())
+    }
+
+    fn read_block(&self, i: usize) -> Result<Vec<Entry>> {
+        let e = &self.index[i];
+        let body = self.read_block_body(i)?;
         let mut out: Vec<Entry> = Vec::new();
         let mut at = 0usize;
         while at < body.len() {
@@ -476,8 +507,8 @@ impl SsTable {
                 return Err(Error::Corrupt { offset: e.offset });
             }
             let flag = body[at];
-            let klen = u32_at(body, at + 1) as usize;
-            let vlen = u32_at(body, at + 5) as usize;
+            let klen = u32_at(&body, at + 1) as usize;
+            let vlen = u32_at(&body, at + 5) as usize;
             at += ENTRY_HEAD;
             let end = at.checked_add(klen).and_then(|n| n.checked_add(vlen));
             match end {
@@ -501,13 +532,73 @@ impl SsTable {
         Ok(out)
     }
 
+    fn probe_block(&self, i: usize, key: &[u8]) -> Result<Option<Option<Option<Vec<u8>>>>> {
+        let e = &self.index[i];
+        let body = self.read_block_body(i)?;
+        let mut at = 0usize;
+        let mut prev: Option<&[u8]> = None;
+        let mut first = true;
+        while at < body.len() {
+            if body.len() < at + ENTRY_HEAD {
+                return Ok(None);
+            }
+            let flag = body[at];
+            let klen = u32_at(&body, at + 1) as usize;
+            let vlen = u32_at(&body, at + 5) as usize;
+            at += ENTRY_HEAD;
+            let end = match at.checked_add(klen).and_then(|n| n.checked_add(vlen)) {
+                Some(end) if end <= body.len() && (flag == 1 || (flag == 0 && vlen == 0)) => end,
+                _ => return Ok(None),
+            };
+            let k = &body[at..at + klen];
+            if first {
+                if k != e.first_key.as_slice() {
+                    return Ok(None);
+                }
+                first = false;
+            }
+            if let Some(p) = prev {
+                if p >= k {
+                    return Ok(None);
+                }
+            }
+            prev = Some(k);
+            if k == key {
+                let value = if flag == 1 {
+                    Some(body[at + klen..end].to_vec())
+                } else {
+                    None
+                };
+                return Ok(Some(Some(value)));
+            }
+            if k > key {
+                return Ok(Some(None));
+            }
+            at = end;
+        }
+        if first {
+            return Ok(None);
+        }
+        Ok(Some(None))
+    }
+
     /// `Ok(None)`: absent. `Ok(Some(None))`: tombstone. `Ok(Some(Some(v)))`: value. Reads ONE block.
     pub fn get(&self, key: &[u8]) -> Result<Option<Option<Vec<u8>>>> {
         let after = self.index.partition_point(|e| e.first_key.as_slice() <= key);
         if after == 0 {
             return Ok(None);
         }
-        let block = self.cached_block(after - 1)?;
+        let i = after - 1;
+        if let Some(block) = self.cache.borrow_mut().lookup(i) {
+            return Ok(block.into_iter().find(|(k, _)| k.as_slice() == key).map(|(_, v)| v));
+        }
+        if let Some(found) = self.probe_block(i, key)? {
+            if found.is_none() {
+                return Ok(None);
+            }
+        }
+        let block = self.read_block(i)?;
+        self.cache.borrow_mut().admit(i, &block);
         Ok(block.into_iter().find(|(k, _)| k.as_slice() == key).map(|(_, v)| v))
     }
 
