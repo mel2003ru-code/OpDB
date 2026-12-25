@@ -148,3 +148,4 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-148 M3 PersistentTruthStore detects stale Source generation and rebuilds the Lens](TASK-148-persistent-lens-stale-generation-detection.md) | M3 | READY | depends on TASK-149 |
 | [TASK-149 M3 Source generation counter and triggers for external writes](TASK-149-source-generation-counter.md) | M3 | READY | replaces TASK-146 |
 | [TASK-150 M6 M6 LSM SSTable block cache: reuse decoded blocks across point gets](TASK-150-lsm-sstable-block-cache.md) | M6 | READY | |
+| [TASK-151 M6 LSM SSTable point get: skip decoding the whole block when the key is absent](TASK-151-lsm-sstable-point-get-block-skip.md) | M6 | READY | |
