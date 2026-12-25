@@ -127,6 +127,7 @@ pub fn write_sstable(path: impl AsRef<Path>, entries: &[(Vec<u8>, Option<Vec<u8>
 
 // ---- L07: reader --------------------------------------------------------------------------------
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 
@@ -198,12 +199,57 @@ impl PrefixCursor<'_> {
     }
 }
 
+/// Streaming cursor over one SSTable: holds at most one decoded block and
+/// verifies the footer entry count when the stream is exhausted.
+pub(super) struct TableCursor<'a> {
+    table: &'a SsTable,
+    next_block: usize,
+    buffered: VecDeque<Entry>,
+    seen_entries: u64,
+}
+
+impl TableCursor<'_> {
+    fn fill(&mut self) -> Result<()> {
+        if self.buffered.is_empty() && self.next_block < self.table.index.len() {
+            let block = self.table.read_block(self.next_block)?;
+            self.next_block += 1;
+            self.seen_entries = self.seen_entries
+                .checked_add(block.len() as u64)
+                .ok_or(Error::Corrupt { offset: 0 })?;
+            self.buffered.extend(block);
+        }
+        Ok(())
+    }
+
+    pub(super) fn peek(&mut self) -> Result<Option<&Entry>> {
+        self.fill()?;
+        Ok(self.buffered.front())
+    }
+
+    pub(super) fn next_entry(&mut self) -> Result<Option<Entry>> {
+        self.fill()?;
+        Ok(self.buffered.pop_front())
+    }
+
+    pub(super) fn finish(&mut self) -> Result<()> {
+        if self.next_block != self.table.index.len() || !self.buffered.is_empty()
+            || self.seen_entries != self.table.entries {
+            return Err(Error::Corrupt { offset: 0 });
+        }
+        Ok(())
+    }
+}
+
 impl SsTable {
     pub(super) fn prefix_cursor<'a>(&'a self, prefix: &'a [u8]) -> PrefixCursor<'a> {
         let start = self.index.partition_point(|e| e.first_key.as_slice() <= prefix)
             .saturating_sub(1);
         PrefixCursor { table: self, prefix, next_block: start,
             entries: Vec::new().into_iter() }
+    }
+
+    pub(super) fn cursor(&self) -> TableCursor<'_> {
+        TableCursor { table: self, next_block: 0, buffered: VecDeque::new(), seen_entries: 0 }
     }
 
     /// Reads and verifies the footer and the index block.
