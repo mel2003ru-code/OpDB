@@ -127,7 +127,7 @@ pub fn write_sstable(path: impl AsRef<Path>, entries: &[(Vec<u8>, Option<Vec<u8>
 
 // ---- L07: reader --------------------------------------------------------------------------------
 use std::cell::RefCell;
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 
@@ -145,6 +145,88 @@ pub struct SsTable {
     file: RefCell<File>,
     index: Vec<IndexEntry>,
     entries: u64,
+    cache: RefCell<BlockCache>,
+}
+
+/// Opt-in decoded-block cache. `budget_bytes == 0` disables it entirely.
+struct BlockCache {
+    budget_bytes: usize,
+    blocks: BTreeMap<u32, Vec<Entry>>,
+    used_bytes: usize,
+    hits: u64,
+    misses: u64,
+}
+
+impl BlockCache {
+    fn disabled() -> Self {
+        BlockCache { budget_bytes: 0, blocks: BTreeMap::new(), used_bytes: 0, hits: 0, misses: 0 }
+    }
+
+    fn enabled(&self) -> bool {
+        self.budget_bytes > 0
+    }
+
+    fn clear(&mut self) {
+        self.blocks.clear();
+        self.used_bytes = 0;
+    }
+
+    fn lookup(&mut self, i: usize) -> Option<Vec<Entry>> {
+        if !self.enabled() {
+            return None;
+        }
+        let key = u32::try_from(i).ok()?;
+        match self.blocks.get(&key) {
+            Some(block) => {
+                self.hits = self.hits.saturating_add(1);
+                Some(block.clone())
+            }
+            None => {
+                self.misses = self.misses.saturating_add(1);
+                None
+            }
+        }
+    }
+
+    /// Admits a validated block, evicting lowest-index entries until the
+    /// running byte total fits the budget. A block larger than the whole
+    /// budget is simply not cached.
+    fn admit(&mut self, i: usize, block: &[Entry]) {
+        if !self.enabled() {
+            return;
+        }
+        let key = match u32::try_from(i) {
+            Ok(k) => k,
+            Err(_) => return,
+        };
+        let bytes = block_bytes(block);
+        if bytes > self.budget_bytes {
+            return;
+        }
+        if let Some(prev) = self.blocks.remove(&key) {
+            self.used_bytes = self.used_bytes.saturating_sub(block_bytes(&prev));
+        }
+        while self.used_bytes.saturating_add(bytes) > self.budget_bytes {
+            let oldest = match self.blocks.keys().next().copied() {
+                Some(k) => k,
+                None => break,
+            };
+            if let Some(evicted) = self.blocks.remove(&oldest) {
+                self.used_bytes = self.used_bytes.saturating_sub(block_bytes(&evicted));
+            }
+        }
+        self.used_bytes = self.used_bytes.saturating_add(bytes);
+        self.blocks.insert(key, block.to_vec());
+    }
+}
+
+/// Approximate resident size of a decoded block: key and value bytes plus
+/// per-entry bookkeeping.
+fn block_bytes(block: &[Entry]) -> usize {
+    block.iter().fold(0usize, |acc, (k, v)| {
+        let vl = v.as_ref().map_or(0, Vec::len);
+        acc.saturating_add(k.len()).saturating_add(vl).saturating_add(24)
+    })
 }
 
 fn u32_at(b: &[u8], at: usize) -> u32 {
@@ -186,7 +268,7 @@ impl PrefixCursor<'_> {
         if self.has_entry() || self.lower_bound().is_none() {
             return Ok(());
         }
-        let block = self.table.read_block(self.next_block)?;
+        let block = self.table.cached_block(self.next_block)?;
         self.next_block += 1;
         self.entries = block.into_iter()
             .skip_while(|(k, _)| k.as_slice() < self.prefix)
@@ -211,7 +293,7 @@ pub(super) struct TableCursor<'a> {
 impl TableCursor<'_> {
     fn fill(&mut self) -> Result<()> {
         if self.buffered.is_empty() && self.next_block < self.table.index.len() {
-            let block = self.table.read_block(self.next_block)?;
+            let block = self.table.cached_block(self.next_block)?;
             self.next_block += 1;
             self.seen_entries = self.seen_entries
                 .checked_add(block.len() as u64)
@@ -319,7 +401,7 @@ impl SsTable {
         if at != body.len() || expect_offset != index_offset || (count == 0 && entries != 0) {
             return Err(Error::Corrupt { offset: index_offset });
         }
-        Ok(SsTable { file: RefCell::new(file), index, entries })
+        Ok(SsTable { file: RefCell::new(file), index, entries, cache: RefCell::new(BlockCache::disabled()) })
     }
 
     /// Number of entries (tombstones included), from the footer.
@@ -329,6 +411,49 @@ impl SsTable {
 
     pub fn is_empty(&self) -> bool {
         self.entries == 0
+    }
+
+    /// Opt-in decoded-block cache bounded by `budget_bytes`. A budget of 0
+    /// disables the cache (the default). Successful configuration clears any
+    /// previously cached blocks and resets the hit/miss counters.
+    pub fn configure_block_cache(&mut self, budget_bytes: usize) -> Result<()> {
+        let mut cache = self.cache.borrow_mut();
+        cache.budget_bytes = budget_bytes;
+        cache.clear();
+        cache.hits = 0;
+        cache.misses = 0;
+        Ok(())
+    }
+
+    /// `(hits, misses)` observed by the block cache since configuration.
+    pub fn block_cache_stats(&self) -> (u64, u64) {
+        let cache = self.cache.borrow();
+        (cache.hits, cache.misses)
+    }
+
+    /// Serves a validated block from the cache when possible, otherwise reads
+    /// and validates it from disk and admits it on success. A block that fails
+    /// CRC or entry validation is never admitted and its error is returned
+    /// unchanged; a failed read also drops any cached state for that block.
+    fn cached_block(&self, i: usize) -> Result<Vec<Entry>> {
+        if let Some(block) = self.cache.borrow_mut().lookup(i) {
+            return Ok(block);
+        }
+        match self.read_block(i) {
+            Ok(block) => {
+                self.cache.borrow_mut().admit(i, &block);
+                Ok(block)
+            }
+            Err(e) => {
+                let mut cache = self.cache.borrow_mut();
+                if let Ok(key) = u32::try_from(i) {
+                    if let Some(stale) = cache.blocks.remove(&key) {
+                        cache.used_bytes = cache.used_bytes.saturating_sub(block_bytes(&stale));
+                    }
+                }
+                Err(e)
+            }
+        }
     }
 
     fn read_block(&self, i: usize) -> Result<Vec<Entry>> {
@@ -382,7 +507,7 @@ impl SsTable {
         if after == 0 {
             return Ok(None);
         }
-        let block = self.read_block(after - 1)?;
+        let block = self.cached_block(after - 1)?;
         Ok(block.into_iter().find(|(k, _)| k.as_slice() == key).map(|(_, v)| v))
     }
 
@@ -390,7 +515,7 @@ impl SsTable {
     pub fn iter_all(&self) -> Result<Vec<Entry>> {
         let mut all: Vec<Entry> = Vec::new();
         for i in 0..self.index.len() {
-            all.extend(self.read_block(i)?);
+            all.extend(self.cached_block(i)?);
         }
         if all.len() as u64 != self.entries {
             return Err(Error::Corrupt { offset: 0 });
