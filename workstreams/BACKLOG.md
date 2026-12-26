@@ -155,3 +155,4 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-155 M6 M6 B-tree batch: copy-on-write path for delete-only batches](TASK-155-btree-batch-delete-cow-path.md) | M6 | READY | |
 | [TASK-156 M6 LSM SSTable iter_all: reuse cached blocks instead of re-reading every block](TASK-156-lsm-sstable-iter-all-block-cache.md) | M6 | BLOCKED_OWNER | invalid premise: iter_all already uses cached_block; zero miss delta after warm cache |
 | [TASK-157 M6 Pinned B-tree root range scan with page-count accounting](TASK-157-btree-pinned-range-page-count.md) | M6 | BLOCKED_OWNER | bounded candidate attempts exhausted: model test missing BTreeMap oracle; manual/owner decision needed |
+| [TASK-158 M6 LSM SSTable iter_all: single-pass block scan without per-block cache re-lookup](TASK-158-lsm-sstable-iter-all-single-pass.md) | M6 | READY | |
