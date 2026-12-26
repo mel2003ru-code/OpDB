@@ -146,7 +146,7 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-146 M3 Source generation counter and triggers for external writes](TASK-146-source-generation-triggers.md) | M3 | BLOCKED_OWNER | attempt_limit |
 | [TASK-147 M3 NumericTruthStore detects stale Source generation and rebuilds the Lens](TASK-147-numeric-lens-stale-generation-detection.md) | M3 | READY | depends on TASK-149 |
 | [TASK-148 M3 PersistentTruthStore detects stale Source generation and rebuilds the Lens](TASK-148-persistent-lens-stale-generation-detection.md) | M3 | READY | depends on TASK-149 |
-| [TASK-149 M3 Source generation counter and triggers for external writes](TASK-149-source-generation-counter.md) | M3 | READY | replaces TASK-146 |
+| [TASK-149 M3 Source generation counter and triggers for external writes](TASK-149-source-generation-counter.md) | M3 | IN_PROGRESS | replaces TASK-146 |
 | [TASK-150 M6 M6 LSM SSTable block cache: reuse decoded blocks across point gets](TASK-150-lsm-sstable-block-cache.md) | M6 | DONE | #366 |
 | [TASK-151 M6 LSM SSTable point get: skip decoding the whole block when the key is absent](TASK-151-lsm-sstable-point-get-block-skip.md) | M6 | DONE | #368 |
 | [TASK-152 M6 LSM scan_all: merge prefix sources in one pass instead of BTreeMap materialization](TASK-152-lsm-scan-all-prefix-btreemap.md) | M6 | READY | |
