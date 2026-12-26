@@ -414,24 +414,47 @@ impl Db {
     }
 
     /// Live entries whose key starts with `prefix`, in byte order, across the memtable and all tables.
+    ///
+    /// One k-way merge over per-table prefix cursors and the memtable prefix iterator: the newest
+    /// source wins per key, tombstones are skipped, and only the returned rows are allocated.
     pub fn scan_all(&self, prefix: &[u8]) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
         if self.directory_lock.is_none() {
             return Err(Error::Closed);
         }
-        let mut merged: BTreeMap<Vec<u8>, Option<Vec<u8>>> = BTreeMap::new();
-        for (_, table) in &self.tables {
-            for (k, v) in table.iter_all()? {
-                if k.starts_with(prefix) {
-                    merged.insert(k, v);
+        let mut sources: Vec<_> = self.tables.iter()
+            .map(|(_, table)| table.prefix_cursor(prefix)).collect();
+        let mut mem = self.mem.prefix_iter(prefix).peekable();
+        let mut out = Vec::new();
+        loop {
+            let key = sources.iter().filter_map(|source| source.lower_bound())
+                .chain(mem.peek().map(|(k, _)| *k))
+                .min().map(|k| k.to_vec());
+            let Some(key) = key else { break; };
+            let mut prepared = false;
+            for source in &mut sources {
+                if source.lower_bound() == Some(key.as_slice()) && !source.has_entry() {
+                    source.prepare_one_block()?;
+                    prepared = true;
                 }
             }
-        }
-        for (k, v) in self.mem.iter() {
-            if k.starts_with(prefix) {
-                merged.insert(k.to_vec(), v.map(|x| x.to_vec()));
+            if prepared {
+                continue;
+            }
+            // Tables are stored oldest first, so later sources are newer; the memtable is newest.
+            let mut value = None;
+            for source in &mut sources {
+                if source.lower_bound() == Some(key.as_slice()) {
+                    value = source.pop_entry().expect("prepared cursor").1;
+                }
+            }
+            if mem.peek().is_some_and(|(k, _)| *k == key.as_slice()) {
+                value = mem.next().unwrap().1.map(|v| v.to_vec());
+            }
+            if let Some(value) = value {
+                out.push((key, value));
             }
         }
-        Ok(merged.into_iter().filter_map(|(k, v)| v.map(|v| (k, v))).collect())
+        Ok(out)
     }
 
     /// Merge lazy block cursors and the memtable; stop at limit live keys.
