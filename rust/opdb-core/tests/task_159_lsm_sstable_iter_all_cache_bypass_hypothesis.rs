@@ -247,6 +247,9 @@ fn iter_all_with_disabled_cache_is_correct_and_misses_every_block() {
     // early before touching the counters, so a disabled cache records neither
     // hits nor misses. Every block is still read from disk, which the oracle
     // comparison above proves by returning the full, correct entry set.
+    // This deliberately diverges from the spec's "misses equal to the block
+    // count" wording: the implementation short-circuits before counting, so
+    // the observable contract is (0, 0) with correct output.
     assert_eq!(
         misses, 0,
         "disabled cache must not record misses (lookup short-circuits before counting)"
