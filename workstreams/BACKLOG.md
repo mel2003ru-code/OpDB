@@ -152,3 +152,4 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-152 M6 LSM scan_all: merge prefix sources in one pass instead of BTreeMap materialization](TASK-152-lsm-scan-all-prefix-btreemap.md) | M6 | READY | |
 | [TASK-153 M3 Source generation counter and triggers for external writes (retry)](TASK-153-source-generation-counter-v2.md) | M3 | DONE | #375 |
 | [TASK-154 M3 NumericTruthStore detects stale Source generation and rebuilds the Lens (retry)](TASK-154-numeric-lens-stale-generation-detection-v2.md) | M3 | READY | replaces TASK-147; depends on TASK-153 |
+| [TASK-155 M6 M6 B-tree batch: copy-on-write path for delete-only batches](TASK-155-btree-batch-delete-cow-path.md) | M6 | READY | |
