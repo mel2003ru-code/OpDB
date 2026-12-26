@@ -150,5 +150,5 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-150 M6 M6 LSM SSTable block cache: reuse decoded blocks across point gets](TASK-150-lsm-sstable-block-cache.md) | M6 | DONE | #366 |
 | [TASK-151 M6 LSM SSTable point get: skip decoding the whole block when the key is absent](TASK-151-lsm-sstable-point-get-block-skip.md) | M6 | DONE | #368 |
 | [TASK-152 M6 LSM scan_all: merge prefix sources in one pass instead of BTreeMap materialization](TASK-152-lsm-scan-all-prefix-btreemap.md) | M6 | READY | |
-| [TASK-153 M3 Source generation counter and triggers for external writes (retry)](TASK-153-source-generation-counter-v2.md) | M3 | READY | replaces TASK-149 |
+| [TASK-153 M3 Source generation counter and triggers for external writes (retry)](TASK-153-source-generation-counter-v2.md) | M3 | DONE | #375 |
 | [TASK-154 M3 NumericTruthStore detects stale Source generation and rebuilds the Lens (retry)](TASK-154-numeric-lens-stale-generation-detection-v2.md) | M3 | READY | replaces TASK-147; depends on TASK-153 |
