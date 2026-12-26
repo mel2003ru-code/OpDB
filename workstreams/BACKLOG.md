@@ -153,3 +153,4 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-153 M3 Source generation counter and triggers for external writes (retry)](TASK-153-source-generation-counter-v2.md) | M3 | DONE | #375 |
 | [TASK-154 M3 NumericTruthStore detects stale Source generation and rebuilds the Lens (retry)](TASK-154-numeric-lens-stale-generation-detection-v2.md) | M3 | READY | replaces TASK-147; depends on TASK-153 |
 | [TASK-155 M6 M6 B-tree batch: copy-on-write path for delete-only batches](TASK-155-btree-batch-delete-cow-path.md) | M6 | READY | |
+| [TASK-156 M6 LSM SSTable iter_all: reuse cached blocks instead of re-reading every block](TASK-156-lsm-sstable-iter-all-block-cache.md) | M6 | READY | |
