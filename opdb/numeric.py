@@ -93,7 +93,8 @@ class NumericTruthStore(TruthStore):
                 "CREATE TABLE IF NOT EXISTS opdb_nlens_meta (singleton INTEGER "
                 "PRIMARY KEY CHECK(singleton=1), schema_version INTEGER NOT NULL, "
                 "lens_seq INTEGER NOT NULL, grouping TEXT NOT NULL, "
-                "tot_n INTEGER NOT NULL)")
+                "tot_n INTEGER NOT NULL, lens_gen INTEGER)")
+            self._migrate_meta()
             version = self._data_version()
             reason = self._validate()
             if reason is None:
@@ -112,6 +113,18 @@ class NumericTruthStore(TruthStore):
     def _data_version(self) -> int:
         return self._db.execute("PRAGMA data_version").fetchone()[0]
 
+    def _migrate_meta(self) -> None:
+        columns = {row[1] for row in self._db.execute("PRAGMA table_info(opdb_nlens_meta)")}
+        if "lens_gen" not in columns:
+            self._db.execute("ALTER TABLE opdb_nlens_meta ADD COLUMN lens_gen INTEGER")
+
+    def _source_gen(self) -> int:
+        row = self._db.execute(
+            "SELECT generation FROM opdb_source_gen WHERE singleton=1").fetchone()
+        if row is None or type(row[0]) is not int:
+            raise SourceIntegrityError("missing Source generation")
+        return row[0]
+
     def _seq(self) -> int:
         return self._db.execute(
             "SELECT commit_seq FROM opdb_meta WHERE singleton=1").fetchone()[0]
@@ -119,7 +132,8 @@ class NumericTruthStore(TruthStore):
     def _validate(self) -> str | None:
         """Bounded: reads only opdb_meta, opdb_nlens_meta, opdb_nlens_group."""
         meta = self._db.execute(
-            "SELECT schema_version,lens_seq,grouping,tot_n FROM opdb_nlens_meta"
+            "SELECT schema_version,lens_seq,grouping,tot_n,lens_gen "
+            "FROM opdb_nlens_meta"
         ).fetchone()
         if meta is None:
             return "missing metadata"
@@ -130,6 +144,8 @@ class NumericTruthStore(TruthStore):
         if any(type(meta[i]) is not int for i in (0, 1, 3)) or type(self._seq()) is not int:
             return "malformed metadata"
         if meta[1] != self._seq():
+            return "stale generation"
+        if meta[4] != self._source_gen():
             return "stale generation"
         n = 0
         for g, gn, gs in self._db.execute("SELECT g,n,s FROM opdb_nlens_group"):
@@ -190,8 +206,11 @@ class NumericTruthStore(TruthStore):
                 if buf:
                     self._db.executemany("INSERT INTO opdb_nlens_val VALUES (?,?,?)", buf)
                 self._db.execute(
-                    "INSERT OR REPLACE INTO opdb_nlens_meta VALUES (1,?,?,?,?)",
-                    (SCHEMA_VERSION, self._seq(), self._name, total))
+                    "INSERT OR REPLACE INTO opdb_nlens_meta "
+                    "(singleton,schema_version,lens_seq,grouping,tot_n,lens_gen) "
+                    "VALUES (1,?,?,?,?,?)",
+                    (SCHEMA_VERSION, self._seq(), self._name, total,
+                     self._source_gen()))
                 self._db.execute("COMMIT")
             except BaseException:
                 self._db.execute("ROLLBACK")
@@ -372,8 +391,9 @@ class NumericTruthStore(TruthStore):
                             "DELETE FROM opdb_nlens_group WHERE g IN ("
                             + ",".join("?" * len(part)) + ")", part)
                     self._db.execute(
-                        "UPDATE opdb_nlens_meta SET lens_seq=?, tot_n=tot_n+?",
-                        (self._seq(), len(adds) - len(removes)))
+                        "UPDATE opdb_nlens_meta SET lens_seq=?, tot_n=tot_n+?, "
+                        "lens_gen=?",
+                        (self._seq(), len(adds) - len(removes), self._source_gen()))
                 self._db.execute("COMMIT")
             except BaseException:
                 self._db.execute("ROLLBACK")
