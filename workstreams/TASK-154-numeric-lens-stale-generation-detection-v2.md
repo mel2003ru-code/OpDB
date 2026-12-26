@@ -3,7 +3,7 @@
 - Milestone: M3
 - Split from: TASK-137 (see `TASK-137-m3-external-source-write-detection.md` and PR #345; part 2 of 3)
 - Replaces: TASK-147 after its bounded attempt limit; acceptance is identical
-- Depends on: TASK-153 (Source generation table and triggers; the replacement for TASK-149)
+- Depends on: TASK-153 (Source generation table and triggers)
 - Deliverable: **one pull request** against `main`
 
 ## Goal

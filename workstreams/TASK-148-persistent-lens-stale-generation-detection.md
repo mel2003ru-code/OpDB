@@ -2,7 +2,7 @@
 
 - Milestone: M3
 - Split from: TASK-137 (see `TASK-137-m3-external-source-write-detection.md` and PR #345; this is part 3 of 3)
-- Depends on: TASK-153 (Source generation table and triggers; replacement for TASK-149)
+- Depends on: TASK-153 (Source generation table and triggers)
 - Deliverable: **one pull request** against `main`
 
 ## Goal
