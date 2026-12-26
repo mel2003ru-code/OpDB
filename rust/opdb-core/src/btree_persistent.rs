@@ -36,6 +36,20 @@ enum PageLayout {
     Branch(Vec<(usize, PageLayout)>),
 }
 
+struct PlannedDelete {
+    page: DiskPage,
+    children: Vec<(usize, PlannedDelete)>,
+}
+
+#[derive(Default)]
+struct DeleteScan {
+    found: usize,
+    missing: usize,
+    internal: bool,
+    unencodable: bool,
+    empty_leaf: bool,
+}
+
 pub struct PersistentBTree {
     publisher: RootPublisher,
     poisoned: bool,
@@ -270,6 +284,93 @@ impl PersistentBTree {
         Ok((pages, new_child.expect("replacement path contains a page")))
     }
 
+    fn plan_delete_node(
+        &mut self,
+        id: u64,
+        keys: &[Vec<u8>],
+        generation: u64,
+        scan: &mut DeleteScan,
+    ) -> Result<Option<PlannedDelete>> {
+        let page = self.read_page(id)?;
+        if page.children.is_empty() {
+            let mut entries = Vec::with_capacity(page.entries.len());
+            let mut removed = 0usize;
+            for entry in page.entries.iter() {
+                let present = keys.binary_search_by(|probe| {
+                    probe.as_slice().cmp(entry.0.as_slice())
+                }).is_ok();
+                if present {
+                    removed += 1;
+                } else {
+                    entries.push(entry.clone());
+                }
+            }
+            scan.found += removed;
+            scan.missing += keys.len() - removed;
+            if removed == 0 {
+                return Ok(None);
+            }
+            if entries.is_empty() {
+                scan.empty_leaf = true;
+                return Ok(None);
+            }
+            let candidate = DiskPage {
+                id: 1,
+                generation,
+                entries: entries.clone(),
+                children: Vec::new(),
+            };
+            if btree_disk::encode(&candidate).is_err() {
+                scan.unencodable = true;
+                return Ok(None);
+            }
+            return Ok(Some(PlannedDelete {
+                page: DiskPage { entries, ..page },
+                children: Vec::new(),
+            }));
+        }
+        let mut groups: Vec<Vec<Vec<u8>>> = vec![Vec::new(); page.children.len()];
+        for key in keys {
+            match page.entries.binary_search_by(|(k, _)| k.as_slice().cmp(key.as_slice())) {
+                Ok(_) => {
+                    scan.found += 1;
+                    scan.internal = true;
+                }
+                Err(index) => groups[index].push(key.clone()),
+            }
+        }
+        let mut child_plans = Vec::new();
+        for (index, group) in groups.iter().enumerate() {
+            if group.is_empty() {
+                continue;
+            }
+            if let Some(child) = self.plan_delete_node(page.children[index], group, generation, scan)? {
+                child_plans.push((index, child));
+            }
+        }
+        if child_plans.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(PlannedDelete { page, children: child_plans }))
+    }
+
+    fn emit_delete_node(
+        publisher: &mut RootPublisher,
+        mut node: PlannedDelete,
+        generation: u64,
+        pages: &mut Vec<DiskPage>,
+    ) -> Result<u64> {
+        for (index, child) in node.children {
+            let child_id = Self::emit_delete_node(publisher, child, generation, pages)?;
+            node.page.children[index] = child_id;
+        }
+        node.page.generation = generation;
+        node.page.id = publisher.allocate_page_id()?;
+        let id = node.page.id;
+        pages.push(node.page);
+        Ok(id)
+    }
+
     pub fn batch(&mut self, ops: &[Mutation]) -> Result<usize> {
         self.batch_with_hook(ops, |_| Ok(()))
     }
@@ -284,13 +385,24 @@ impl PersistentBTree {
 
         // Validate every incoming record before mutating any durable bytes.
         for op in ops {
-            if let Mutation::Put(k, v) = op {
-                let sample = DiskPage {
-                    id: 1, generation: 1,
-                    entries: vec![(k.clone(), v.clone())], children: vec![],
-                };
-                if btree_disk::encode(&sample).is_err() {
-                    return Err(PersistentError::RecordTooLarge);
+            match op {
+                Mutation::Put(k, v) => {
+                    let sample = DiskPage {
+                        id: 1, generation: 1,
+                        entries: vec![(k.clone(), v.clone())], children: vec![],
+                    };
+                    if btree_disk::encode(&sample).is_err() {
+                        return Err(PersistentError::RecordTooLarge);
+                    }
+                }
+                Mutation::Delete(k) => {
+                    let sample = DiskPage {
+                        id: 1, generation: 1,
+                        entries: vec![(k.clone(), Vec::new())], children: vec![],
+                    };
+                    if btree_disk::encode(&sample).is_err() {
+                        return Err(PersistentError::RecordTooLarge);
+                    }
                 }
             }
         }
@@ -308,6 +420,49 @@ impl PersistentBTree {
                     return Err(PersistentError::Storage(error));
                 }
                 return Ok(self.committed_len);
+            }
+        }
+
+        // Bounded COW path for delete-only batches. Validate existence first:
+        // a single absent delete is a no-op, while a mix of existing and
+        // missing keys is rejected before any page is allocated. Internal
+        // separator keys, empty leaves and unencodable leaves fall back to the
+        // full rebuild below.
+        if ops.iter().all(|op| matches!(op, Mutation::Delete(_))) {
+            let mut keys: Vec<Vec<u8>> = ops.iter().map(|op| match op {
+                Mutation::Delete(key) => key.clone(),
+                Mutation::Put(_, _) => unreachable!(),
+            }).collect();
+            keys.sort_unstable();
+            keys.dedup();
+            let generation = self.generation().checked_add(1)
+                .ok_or(PersistentError::Storage(ManifestError::GenerationExhausted))?;
+            let root_id = self.publisher.root().expect("published root").root_id;
+            let mut scan = DeleteScan::default();
+            let plan = self.plan_delete_node(root_id, &keys, generation, &mut scan)?;
+            if scan.missing > 0 {
+                if scan.found == 0 {
+                    return Ok(self.committed_len);
+                }
+                return Err(PersistentError::Storage(ManifestError::InvalidGraph {
+                    page_id: 0,
+                    reason: "delete-only batch mixes existing and missing keys",
+                }));
+            }
+            if scan.found == 0 {
+                return Ok(self.committed_len);
+            }
+            if !scan.internal && !scan.unencodable && !scan.empty_leaf {
+                if let Some(plan) = plan {
+                    let mut pages = Vec::new();
+                    let root = Self::emit_delete_node(&mut self.publisher, plan, generation, &mut pages)?;
+                    if let Err(error) = self.publisher.publish_with_hook(&pages, root, hook) {
+                        self.poisoned = true;
+                        return Err(PersistentError::Storage(error));
+                    }
+                    self.committed_len = self.committed_len.saturating_sub(scan.found);
+                    return Ok(self.committed_len);
+                }
             }
         }
 
