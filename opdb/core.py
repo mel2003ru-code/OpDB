@@ -174,6 +174,7 @@ class TruthStore:
             self._db.execute(
                 "INSERT OR IGNORE INTO opdb_meta(singleton,commit_seq) VALUES(1,0)"
             )
+            self._install_source_generation()
             if lens:
                 from .lens import AggregateLens
                 self._lens = AggregateLens(self._db)
@@ -187,6 +188,29 @@ class TruthStore:
             self._db.close()
             self._closed = True
             raise
+
+    def _install_source_generation(self) -> None:
+        """TASK-153: durable Source generation counter and triggers.
+
+        Idempotent on every open, so files created before this change keep
+        opening and receive the triggers without touching Source rows.
+        """
+        self._db.execute(
+            "CREATE TABLE IF NOT EXISTS opdb_source_gen "
+            "(singleton INTEGER PRIMARY KEY CHECK(singleton=1), "
+            "generation INTEGER NOT NULL)"
+        )
+        self._db.execute(
+            "INSERT OR IGNORE INTO opdb_source_gen(singleton,generation) "
+            "VALUES(1,0)"
+        )
+        for event in ("INSERT", "UPDATE", "DELETE"):
+            self._db.execute(
+                f"CREATE TRIGGER IF NOT EXISTS opdb_source_gen_{event.lower()} "
+                f"AFTER {event} ON opdb_source_kv BEGIN "
+                "UPDATE opdb_source_gen SET generation=generation+1 "
+                "WHERE singleton=1; END"
+            )
 
     @property
     def read_mode(self) -> str:
