@@ -2,14 +2,14 @@
 
 - Milestone: M3
 - Split from: TASK-137 (see `TASK-137-m3-external-source-write-detection.md` and PR #345; this is part 3 of 3)
-- Depends on: TASK-149 (Source generation table and triggers)
+- Depends on: TASK-153 (Source generation table and triggers; replacement for TASK-149)
 - Deliverable: **one pull request** against `main`
 
 ## Goal
 Give `PersistentTruthStore` the same stale-generation detection required by ADR-008:
 an external change to `opdb_source_kv` while the store is closed must be detected at
 the next open and the persisted Lens rebuilt from Source. This task covers only
-`opdb/persistent.py`; NumericTruthStore is TASK-147. Detection is not authentication
+`opdb/persistent.py`; NumericTruthStore is TASK-154. Detection is not authentication
 (a writer that also rewrites Lens tables stays out of scope), and existing files must
 keep opening without data loss.
 
@@ -25,7 +25,7 @@ In `opdb/persistent.py`:
 - Close a fresh persistent store, modify `opdb_source_kv` through a separate `sqlite3` connection (update, insert, delete cases), reopen → `open_mode == "REBUILT"`, `open_reason` contains `stale generation`, and `group_stats(g)` equals a plain Python Source model (count/sum/bytes), not stale Lens totals.
 - Healthy untouched reopen stays `PERSISTED` with empty `open_reason` and serves the Lens.
 - Existing TASK-012/TASK-013/TASK-027/TASK-032 style tests pass unchanged; a pre-change file without `lens_gen` opens and rebuilds/falls back safely; rebuild failure remains fail-closed.
-- New test file only, standard library, independent model/reference.
+- New test file only, standard library, independent model/reference. pytest is NOT installed in the sandbox: use `unittest` from the standard library, not pytest or pytest fixtures.
 
 ## Measurement
 Record extra open cost (one generation read) and write overhead; include exact machine, toolchain and SHA with raw numbers in the PR text.
