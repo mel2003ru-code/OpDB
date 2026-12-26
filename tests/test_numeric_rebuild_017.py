@@ -39,6 +39,7 @@ def expected_tables(path):
         vals = sorted((gof(k), int.from_bytes(v, "big", signed=True), k)
                       for k, v in c.execute("SELECT k,v FROM opdb_source_kv"))
         seq = c.execute("SELECT commit_seq FROM opdb_meta").fetchone()[0]
+        gen = c.execute("SELECT generation FROM opdb_source_gen WHERE singleton=1").fetchone()[0]
     finally:
         c.close()
     groups = {}
@@ -46,7 +47,7 @@ def expected_tables(path):
         n, s = groups.get(g, (0, 0))
         groups[g] = (n + 1, s + x)
     return sorted((g, n, s) for g, (n, s) in groups.items()), vals, \
-        [(1, 1, seq, "prefix", len(vals))]
+        [(1, 1, seq, "prefix", len(vals), gen)]
 
 
 def stored_tables(path):

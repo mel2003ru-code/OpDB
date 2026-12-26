@@ -229,17 +229,18 @@ class StaleAndDamage(Base):
             with self.assertRaises(SourceIntegrityError):
                 s.group_stats("a")
 
-    def test_documented_boundary_closed_raw_write_not_detected(self):
-        """Pins the threat boundary in docs/M3_PERSISTENT_LENS.md: a raw SQL
-        write to Source while NO store is open touches neither commit_seq nor
-        the Lens, so a bounded open cannot see it. Not a guarantee; a change
-        here must be a deliberate, owner-approved decision."""
+    def test_documented_boundary_closed_raw_write_detected_and_rebuilt(self):
+        """ADR-008: a raw SQL write to Source while the store is closed is
+        detected at the next open and the Lens is rebuilt from Source."""
         self.seed()
         self.raw("INSERT INTO opdb_source_kv VALUES ('a/99', x'01')")
         with PersistentTruthStore(self.path) as s:
-            self.assertEqual(s.open_mode, "PERSISTED")
-            self.assertNotEqual(s.group_stats("a").row_count,
-                                s.group_stats_source("a").row_count)
+            self.assertEqual(s.open_mode, "REBUILT")
+            self.assertIn("stale generation", s.open_reason)
+            self.assertEqual(s.group_stats("a").row_count,
+                             s.group_stats_source("a").row_count)
+            self.assertEqual(s.group_stats("a").value_bytes,
+                             s.group_stats_source("a").value_bytes)
 
 
 class ColdOpen(Base):
