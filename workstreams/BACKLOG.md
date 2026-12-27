@@ -161,4 +161,4 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-161 M6 Pinned B-tree root point lookup with page-count accounting](TASK-161-btree-pinned-root-point-get.md) | M6 | READY | |
 | [TASK-162 M6 Pinned B-tree root range scan: reject inverted bounds and count pages on empty ranges](TASK-162-btree-pinned-root-range-bounds.md) | M6 | DONE | #392 |
 | [TASK-163 M6 B-tree batch: skip per-key get lookups for put-only batches](TASK-163-btree-persistent-batch-put-lookup.md) | M6 | READY | |
-| [TASK-164 M6 Persistent B-tree put: falsifiable hypothesis on redundant pre-write point lookup](TASK-164-btree-persistent-put-lookup-hypothesis.md) | M6 | IN_PROGRESS | |
+| [TASK-164 M6 Persistent B-tree put: falsifiable hypothesis on redundant pre-write point lookup](TASK-164-btree-persistent-put-lookup-hypothesis.md) | M6 | DONE | #395 |
