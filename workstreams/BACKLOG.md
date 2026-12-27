@@ -158,3 +158,4 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-158 M6 LSM SSTable iter_all: single-pass block scan without per-block cache re-lookup](TASK-158-lsm-sstable-iter-all-single-pass.md) | M6 | READY | |
 | [TASK-159 M6 LSM SSTable iter_all: falsifiable hypothesis on per-block cache lookup cost](TASK-159-lsm-sstable-iter-all-cache-bypass-hypothesis.md) | M6 | DONE | #388 |
 | [TASK-160 M6 Pinned B-tree root full entries scan with page-count accounting](TASK-160-btree-pinned-root-entries-scan.md) | M6 | READY | |
+| [TASK-161 M6 Pinned B-tree root point lookup with page-count accounting](TASK-161-btree-pinned-root-point-get.md) | M6 | READY | |
