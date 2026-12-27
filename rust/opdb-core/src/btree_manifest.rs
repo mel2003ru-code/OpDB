@@ -321,6 +321,62 @@ impl PinnedRoot {
         }
         Ok(page)
     }
+
+    /// Ordered range scan over the pinned root: returns keys with
+    /// `lower <= key < upper` in ascending order together with the number of
+    /// pages actually read through `read_page`. Inverted bounds return an
+    /// empty result and zero pages without reading any page. Any page read
+    /// failure is surfaced as an error rather than a partial result.
+    pub fn range_with_page_count(
+        &self, lower: Option<&[u8]>, upper: Option<&[u8]>,
+    ) -> Result<(Vec<(Vec<u8>, Vec<u8>)>, usize), ManifestError> {
+        if matches!((lower, upper), (Some(a), Some(b)) if a > b) {
+            return Ok((Vec::new(), 0));
+        }
+        let mut results = Vec::new();
+        let mut pages = 0usize;
+        self.walk_range(
+            self.manifest.root_id, lower, upper, &mut results, &mut pages,
+        )?;
+        Ok((results, pages))
+    }
+
+    fn walk_range(
+        &self, id: u64, lower: Option<&[u8]>, upper: Option<&[u8]>,
+        out: &mut Vec<(Vec<u8>, Vec<u8>)>, visited: &mut usize,
+    ) -> Result<(), ManifestError> {
+        let page = self.read_page(id)?;
+        *visited += 1;
+        let has_children = !page.children.is_empty();
+        for (index, (key, value)) in page.entries.iter().enumerate() {
+            if has_children {
+                // Child index is strictly between the previous and current
+                // separator. Equal query bounds cannot intersect it.
+                let past_lower = index == 0
+                    || upper.is_none_or(|hi| hi > page.entries[index - 1].0.as_slice());
+                let before_upper = lower.is_none_or(|lo| lo < key.as_slice());
+                if past_lower && before_upper {
+                    self.walk_range(
+                        page.children[index], lower, upper, out, visited,
+                    )?;
+                }
+            }
+            if lower.is_none_or(|lo| key.as_slice() >= lo)
+                && upper.is_none_or(|hi| key.as_slice() < hi)
+            {
+                out.push((key.clone(), value.clone()));
+            }
+        }
+        if has_children {
+            let last = page.entries.last().expect("validated nonempty branch");
+            if upper.is_none_or(|hi| hi > last.0.as_slice()) {
+                self.walk_range(
+                    *page.children.last().unwrap(), lower, upper, out, visited,
+                )?;
+            }
+        }
+        Ok(())
+    }
 }
 
 #[cfg(unix)]
