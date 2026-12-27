@@ -163,3 +163,4 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-163 M6 B-tree batch: skip per-key get lookups for put-only batches](TASK-163-btree-persistent-batch-put-lookup.md) | M6 | READY | |
 | [TASK-164 M6 Persistent B-tree put: falsifiable hypothesis on redundant pre-write point lookup](TASK-164-btree-persistent-put-lookup-hypothesis.md) | M6 | DONE | #395 |
 | [TASK-165 M6 B-tree publish: validate new pages once instead of re-encoding each page](TASK-165-btree-manifest-publish-validate-once.md) | M6 | READY | |
+| [TASK-166 M6 Persistent B-tree delete of an absent key skips the write path](TASK-166-btree-persistent-delete-missing-noop.md) | M6 | READY | |
