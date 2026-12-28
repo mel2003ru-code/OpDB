@@ -33,11 +33,11 @@ fn to_hex(bytes: &[u8]) -> String {
 /// Args exclude program name. Open/close on every call tests reopen persistence.
 /// EveryBatch writes are acknowledged only after the operation and close succeed.
 pub fn run(args: &[String], output: &mut impl Write) -> Result<(), String> {
-    let usage = "usage: alpha_cli init DIR | put DIR KEY_HEX VALUE_HEX | get DIR KEY_HEX | delete DIR KEY_HEX | scan DIR PREFIX_HEX";
+    let usage = "usage: alpha_cli init DIR | put DIR KEY_HEX VALUE_HEX | get DIR KEY_HEX | delete DIR KEY_HEX | scan DIR PREFIX_HEX | scan-prefix DIR PREFIX_HEX";
     let verb = args.first().ok_or(usage)?;
     let dir = args.get(1).ok_or(usage)?;
     let expected = match verb.as_str() {
-        "init" => 2, "put" => 4, "get" | "delete" | "scan" => 3,
+        "init" => 2, "put" => 4, "get" | "delete" | "scan" | "scan-prefix" => 3,
         _ => return Err(usage.into()),
     };
     if args.len() != expected { return Err(usage.into()); }
@@ -52,7 +52,11 @@ pub fn run(args: &[String], output: &mut impl Write) -> Result<(), String> {
             Some(data) => format!("VALUE {}\n", to_hex(&data)),
             None => "NOT_FOUND\n".into(),
         }).map_err(|e| format!("get: {e:?}")),
-        "scan" => db.scan_all(&key).map(|rows| {
+        "scan" | "scan-prefix" => (if verb == "scan-prefix" {
+            db.scan_limit(&key, usize::MAX)
+        } else {
+            db.scan_all(&key)
+        }).map(|rows| {
             let mut out = String::new();
             for (k, v) in rows {
                 out.push_str(&format!("ENTRY {} {}\n", to_hex(&k), to_hex(&v)));

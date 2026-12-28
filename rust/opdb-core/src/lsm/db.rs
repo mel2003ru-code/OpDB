@@ -11,7 +11,9 @@
 use super::manifest::{read_manifest, sync_dir, write_manifest, ManifestEntry};
 use super::memtable::Memtable;
 use super::sstable::{write_sstable, Entry, SsTable};
-use super::wal::{incomplete_file_header, read_wal, repair_wal, WalWriter};
+#[cfg(test)]
+use super::wal::read_wal;
+use super::wal::{decode_wal, incomplete_file_header, repair_wal, WalWriter};
 use super::SyncPolicy;
 use crate::{Error, Op, Result};
 use std::collections::BTreeMap;
@@ -142,19 +144,30 @@ impl Db {
         for (i, seq) in live.iter().enumerate() {
             let path = dir.join(wal_name(*seq));
             // A crash between creating the file and writing its header leaves a header prefix and no data.
-            let raw = fs::read(&path)?;
+            use std::io::Read;
+            let newest = i + 1 == live.len();
+            // Fall back to read-only inspection for torn or partial files.
+            let mut writer = newest.then(|| File::options().read(true).append(true).open(&path));
+            let raw = if let Some(Ok(file)) = writer.as_mut() {
+                let mut bytes = Vec::new();
+                file.read_to_end(&mut bytes)?;
+                bytes
+            } else {
+                fs::read(&path)?
+            };
             if incomplete_file_header(&raw) {
                 incomplete.push(path);
                 continue;
             }
-            let replay = read_wal(&path)?;
+            let replay = decode_wal(&raw)?;
+            drop(raw);
             for batch in &replay.batches {
                 mem.apply(batch);
             }
-            if i + 1 == live.len() {
+            if let Some(file) = writer {
                 torn = replay.torn_tail;
                 if torn.is_none() {
-                    wal = Some(WalWriter::open_append(&path, policy)?);
+                    wal = Some(WalWriter::resume(file?, policy, &replay)?);
                 }
             } else if let Some(offset) = replay.torn_tail {
                 return Err(Error::Corrupt { offset });
