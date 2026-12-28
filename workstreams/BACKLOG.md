@@ -167,3 +167,4 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-167 M6 Persistent B-tree entries: reuse the validated open row count instead of a second full walk](TASK-167-btree-persistent-entries-single-walk.md) | M6 | READY | |
 | [TASK-168 M6 LSM WAL replay: decode records from one buffered read instead of per-record slicing](TASK-168-lsm-wal-replay-single-read.md) | M6 | READY | |
 | [TASK-169 M6 LSM compaction merge: falsifiable hypothesis on per-key cursor peek rescans](TASK-169-lsm-compaction-cursor-peek-cost.md) | M6 | DONE | #401 |
+| [TASK-170 M6 Persistent B-tree batch: skip per-key point lookups for put-only batches](TASK-170-btree-persistent-batch-single-get.md) | M6 | READY | |
