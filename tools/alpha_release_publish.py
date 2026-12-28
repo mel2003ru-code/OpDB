@@ -140,7 +140,7 @@ def publish(sha, run_id, path, policy_file, api):
         return {"action": action, "tag": tag, "sha": sha, "published": True}
     policy = json.loads(Path(policy_file).read_text(encoding="utf-8"))
     cadence = cadence_hold(releases, now, policy)
-    if cadence:
+    if cadence and not cadence.startswith("daily alpha cadence limit reached:"):
         raise ValueError(cadence)
     if not api.ref_absent(tag):
         raise ValueError("ref collision; no tag overwrites")
@@ -149,6 +149,21 @@ def publish(sha, run_id, path, policy_file, api):
     archive_bytes = (path / original_manifest["artifact"]).read_bytes()
     if len(archive_bytes) > LIMIT or _hash(archive_bytes) != status["archive_sha256"]:
         raise ValueError("archive changed after eligibility check")
+    previous = [r for r in releases if VERSION.fullmatch(r.get("tag_name", ""))]
+    if previous:
+        latest = max(previous, key=lambda r: int(VERSION.fullmatch(r["tag_name"])[1]))
+        assets = latest.get("assets")
+        if not isinstance(assets, list) or not all(isinstance(a, dict) for a in assets):
+            raise ValueError("invalid previous release assets")
+        archives = [a for a in assets if str(a.get("name")).endswith(".tar.gz")]
+        digest = archives[0].get("digest") if len(archives) == 1 else None
+        if not isinstance(digest, str) or not re.fullmatch("sha256:[0-9a-f]{64}", digest):
+            raise ValueError("missing or ambiguous previous archive digest")
+        if cadence:
+            return {"action": "SKIP_DAILY_LIMIT", "published": False, "reason": cadence}
+        if digest == "sha256:" + status["archive_sha256"]:
+            return {"action": "SKIP_UNCHANGED", "published": False,
+                    "same_as": latest["tag_name"]}
     asset_name = f"opdb-alpha-linux-x86_64-{sha[:12]}.tar.gz"
     descriptor = {
         "schema": 1, "tag": tag, "source_sha": sha, "run_id": run_id,
@@ -222,7 +237,7 @@ def main():
         return 2
     print(json.dumps(result, sort_keys=True))
     output = os.getenv("GITHUB_OUTPUT")
-    if output:
+    if output and result.get("published") is True:
         with open(output, "a", encoding="utf-8") as file:
             file.write(f"tag={result['tag']}\n")
     return 0
