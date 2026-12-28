@@ -22,20 +22,36 @@ pub struct ManifestEntry {
     pub seq: u64,
 }
 
+const HEADER_LEN: usize = 16;
+const ENTRY_FIXED_LEN: usize = 4 + 12;
+const CRC_LEN: usize = 4;
+
 fn encode(entries: &[ManifestEntry]) -> Result<Vec<u8>> {
-    let mut out = Vec::new();
-    out.extend_from_slice(MAGIC);
-    out.extend_from_slice(&VERSION.to_le_bytes());
-    out.extend_from_slice(&u32::try_from(entries.len()).map_err(|_| invalid("too many tables"))?.to_le_bytes());
+    let count = u32::try_from(entries.len()).map_err(|_| invalid("too many tables"))?;
+    // Single pass: validate and size each entry once, then serialize into one pre-sized buffer.
+    let mut total = HEADER_LEN.checked_add(CRC_LEN).ok_or_else(|| invalid("manifest too large"))?;
     for e in entries {
         if e.name.is_empty() || e.name.len() > MAX_NAME || e.name.contains(['/', '\\', '\0']) {
             return Err(invalid("invalid table name"));
         }
+        let name_len = u32::try_from(e.name.len()).map_err(|_| invalid("invalid table name"))?;
+        total = total
+            .checked_add(ENTRY_FIXED_LEN)
+            .and_then(|t| t.checked_add(name_len as usize))
+            .ok_or_else(|| invalid("manifest too large"))?;
+    }
+    let mut out = Vec::new();
+    out.try_reserve_exact(total).map_err(|_| invalid("manifest too large"))?;
+    out.extend_from_slice(MAGIC);
+    out.extend_from_slice(&VERSION.to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes()); // count backfilled below
+    for e in entries {
         out.extend_from_slice(&(e.name.len() as u32).to_le_bytes());
         out.extend_from_slice(e.name.as_bytes());
         out.extend_from_slice(&e.level.to_le_bytes());
         out.extend_from_slice(&e.seq.to_le_bytes());
     }
+    out[12..16].copy_from_slice(&count.to_le_bytes());
     let crc = crc32(&out);
     out.extend_from_slice(&crc.to_le_bytes());
     Ok(out)
