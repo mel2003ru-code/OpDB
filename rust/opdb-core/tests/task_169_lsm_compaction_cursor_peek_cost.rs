@@ -20,11 +20,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 /// Distinct keys per table in the scaling experiment.
-const K: usize = 512;
+const K: usize = 2048;
 /// Table counts measured at fixed K.
 const TABLE_COUNTS: [usize; 3] = [2, 4, 8];
-/// Repeats per (K, T) point; the minimum is reported to reduce scheduler noise.
-const REPEATS: usize = 3;
+/// Timed repeats per (K, T) point; the minimum is reported to reduce scheduler noise.
+const REPEATS: usize = 7;
+/// Untimed warm-up runs per (K, T) point, discarded before timing.
+const WARMUP: usize = 1;
 
 static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
 
@@ -141,6 +143,10 @@ fn measure_point(tables: usize) -> Point {
 fn compaction_merge_cost_scales_with_table_count() {
     let mut points: Vec<Point> = Vec::new();
     for &tables in &TABLE_COUNTS {
+        // Warm up first so page cache and allocator state are not part of the timing.
+        for _ in 0..WARMUP {
+            let _ = measure_point(tables);
+        }
         // Repeat and keep the minimum wall time to damp scheduler noise.
         let mut best: Option<Point> = None;
         for _ in 0..REPEATS {
@@ -162,17 +168,27 @@ fn compaction_merge_cost_scales_with_table_count() {
         points.push(p);
     }
 
-    // Report the measured scaling. Wall time is noisy under OS scheduling, so the
-    // monotonicity of the proxy is reported rather than asserted as a hard threshold;
-    // the deterministic correctness checks above are what guard against a wrong result.
+    // Report the measured scaling and assert the acceptance criterion: the cost
+    // proxy must be monotone non-decreasing in T. The workload is large (K=2048)
+    // and each point is the minimum of 7 timed runs after a warm-up, so scheduler
+    // noise is damped while the assertion stays strict.
     for pair in points.windows(2) {
+        let monotone = pair[1].elapsed >= pair[0].elapsed;
         println!(
             "TASK-169 scaling T={} -> T={}: compact_wall_us {} -> {} (monotone_non_decreasing={})",
             pair[0].tables,
             pair[1].tables,
             pair[0].elapsed.as_micros(),
             pair[1].elapsed.as_micros(),
-            pair[1].elapsed >= pair[0].elapsed
+            monotone
+        );
+        assert!(
+            monotone,
+            "compact cost proxy must be monotone non-decreasing in T: T={} took {}us but T={} took {}us",
+            pair[0].tables,
+            pair[0].elapsed.as_micros(),
+            pair[1].tables,
+            pair[1].elapsed.as_micros()
         );
     }
 
