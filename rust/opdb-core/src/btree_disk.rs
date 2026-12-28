@@ -206,10 +206,13 @@ impl PageStore {
         let mut offsets = HashMap::new();
         let mut max_id = 0u64;
         let mut offset = 0u64;
+        // One sequential buffered pass over the whole file, chunked so memory
+        // stays bounded regardless of file size.
+        const CHUNK_PAGES: usize = 64;
+        let mut reader = io::BufReader::with_capacity(CHUNK_PAGES * PAGE_SIZE, &*file);
         while offset < len {
-            file.seek(SeekFrom::Start(offset))?;
             let mut bytes = [0u8; PAGE_SIZE];
-            file.read_exact(&mut bytes)?;
+            reader.read_exact(&mut bytes)?;
             let page = decode(&bytes)?;
             if offsets.insert(page.id, offset).is_some() {
                 return Err(PageStoreError::DuplicatePageId(page.id));
