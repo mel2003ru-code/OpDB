@@ -92,6 +92,17 @@ impl WalWriter {
         Ok(WalWriter { file: Some(file), policy, written: replay.valid_end })
     }
 
+    // Called only under the directory lock, on the same descriptor used for replay.
+    pub(super) fn resume(file: File, policy: SyncPolicy, replay: &WalReplay) -> Result<Self> {
+        if replay.torn_tail.is_some() {
+            return Err(Error::TailNotRepaired);
+        }
+        if file.metadata()?.len() != replay.valid_end {
+            return Err(Error::Corrupt { offset: replay.valid_end });
+        }
+        Ok(Self { file: Some(file), policy, written: replay.valid_end })
+    }
+
     /// Appends ONE record holding the whole batch; with `EveryBatch` it is synced before returning.
     /// After an uncertain I/O result, this writer cannot accept any more records.
     /// Encoding errors before touching the file do not poison the writer.
@@ -154,7 +165,10 @@ pub struct WalReplay {
 /// Reads a whole log. An INCOMPLETE record at the end is reported as `torn_tail`; a COMPLETE record
 /// with a wrong checksum, kind or content is `Error::Corrupt { offset }`.
 pub fn read_wal(path: impl AsRef<Path>) -> Result<WalReplay> {
-    let bytes = fs::read(path.as_ref())?;
+    decode_wal(&fs::read(path.as_ref())?)
+}
+
+pub(super) fn decode_wal(bytes: &[u8]) -> Result<WalReplay> {
     if bytes.len() < WAL_HEADER_LEN as usize || &bytes[..8] != WAL_MAGIC {
         return Err(Error::BadMagic);
     }

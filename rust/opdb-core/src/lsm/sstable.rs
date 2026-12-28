@@ -494,14 +494,23 @@ impl SsTable {
         if Self::crc32_fast(body) != u32_at(crc, 0) {
             return Err(bad);
         }
-        Ok(body.to_vec())
+        raw.truncate(raw.len() - 4);
+        Ok(raw)
     }
 
     fn read_block(&self, i: usize) -> Result<Vec<Entry>> {
+        let mut out = Vec::new();
+        self.visit_block(i, |k, v| out.push((k.to_vec(), v.map(<[u8]>::to_vec))))?;
+        Ok(out)
+    }
+
+    // Validate the entire block, including entries after a point match.
+    fn visit_block(&self, i: usize, mut visit: impl FnMut(&[u8], Option<&[u8]>)) -> Result<()> {
         let e = &self.index[i];
         let body = self.read_block_body(i)?;
-        let mut out: Vec<Entry> = Vec::new();
         let mut at = 0usize;
+        let mut prev: Option<&[u8]> = None;
+        let mut first = true;
         while at < body.len() {
             if body.len() < at + ENTRY_HEAD {
                 return Err(Error::Corrupt { offset: e.offset });
@@ -510,76 +519,30 @@ impl SsTable {
             let klen = u32_at(&body, at + 1) as usize;
             let vlen = u32_at(&body, at + 5) as usize;
             at += ENTRY_HEAD;
-            let end = at.checked_add(klen).and_then(|n| n.checked_add(vlen));
-            match end {
-                Some(end) if end <= body.len() && (flag == 1 || (flag == 0 && vlen == 0)) => {
-                    let key = body[at..at + klen].to_vec();
-                    let value = if flag == 1 { Some(body[at + klen..end].to_vec()) } else { None };
-                    if let Some(prev) = out.last() {
-                        if prev.0 >= key {
-                            return Err(Error::Corrupt { offset: e.offset });
-                        }
-                    }
-                    out.push((key, value));
-                    at = end;
-                }
-                _ => return Err(Error::Corrupt { offset: e.offset }),
-            }
-        }
-        if out.first().map(|x| &x.0) != Some(&e.first_key) {
-            return Err(Error::Corrupt { offset: e.offset });
-        }
-        Ok(out)
-    }
-
-    fn probe_block(&self, i: usize, key: &[u8]) -> Result<Option<Option<Option<Vec<u8>>>>> {
-        let e = &self.index[i];
-        let body = self.read_block_body(i)?;
-        let mut at = 0usize;
-        let mut prev: Option<&[u8]> = None;
-        let mut first = true;
-        while at < body.len() {
-            if body.len() < at + ENTRY_HEAD {
-                return Ok(None);
-            }
-            let flag = body[at];
-            let klen = u32_at(&body, at + 1) as usize;
-            let vlen = u32_at(&body, at + 5) as usize;
-            at += ENTRY_HEAD;
             let end = match at.checked_add(klen).and_then(|n| n.checked_add(vlen)) {
                 Some(end) if end <= body.len() && (flag == 1 || (flag == 0 && vlen == 0)) => end,
-                _ => return Ok(None),
+                _ => return Err(Error::Corrupt { offset: e.offset }),
             };
             let k = &body[at..at + klen];
             if first {
                 if k != e.first_key.as_slice() {
-                    return Ok(None);
+                    return Err(Error::Corrupt { offset: e.offset });
                 }
                 first = false;
             }
             if let Some(p) = prev {
                 if p >= k {
-                    return Ok(None);
+                    return Err(Error::Corrupt { offset: e.offset });
                 }
             }
             prev = Some(k);
-            if k == key {
-                let value = if flag == 1 {
-                    Some(body[at + klen..end].to_vec())
-                } else {
-                    None
-                };
-                return Ok(Some(Some(value)));
-            }
-            if k > key {
-                return Ok(Some(None));
-            }
+            visit(k, (flag == 1).then(|| &body[at + klen..end]));
             at = end;
         }
         if first {
-            return Ok(None);
+            return Err(Error::Corrupt { offset: e.offset });
         }
-        Ok(Some(None))
+        Ok(())
     }
 
     /// `Ok(None)`: absent. `Ok(Some(None))`: tombstone. `Ok(Some(Some(v)))`: value. Reads ONE block.
@@ -592,14 +555,21 @@ impl SsTable {
         if let Some(block) = self.cache.borrow_mut().lookup(i) {
             return Ok(block.into_iter().find(|(k, _)| k.as_slice() == key).map(|(_, v)| v));
         }
-        if let Some(found) = self.probe_block(i, key)? {
-            if found.is_none() {
-                return Ok(None);
-            }
+        if !self.cache.borrow().enabled() {
+            let mut found = None;
+            self.visit_block(i, |k, v| {
+                if k == key {
+                    found = Some(v.map(<[u8]>::to_vec));
+                }
+            })?;
+            return Ok(found);
         }
         let block = self.read_block(i)?;
+        let Ok(at) = block.binary_search_by(|(k, _)| k.as_slice().cmp(key)) else {
+            return Ok(None);
+        };
         self.cache.borrow_mut().admit(i, &block);
-        Ok(block.into_iter().find(|(k, _)| k.as_slice() == key).map(|(_, v)| v))
+        Ok(Some(block[at].1.clone()))
     }
 
     /// Every entry in key order; reads and verifies every block and the entry count.
