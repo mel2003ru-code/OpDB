@@ -169,3 +169,4 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-169 M6 LSM compaction merge: falsifiable hypothesis on per-key cursor peek rescans](TASK-169-lsm-compaction-cursor-peek-cost.md) | M6 | DONE | #401 |
 | [TASK-170 M6 B-tree page store open: build offsets and allocation state in one pass](TASK-170-btree-disk-open-single-pass-index.md) | M6 | BLOCKED_OWNER | Negative result: independent lead benchmark median open 5.33 ms vs 5.81 ms baseline (-8.2%, below required -25%); PR #404 closed, test only asserted median > 0. History preserved. |
 | [TASK-171 M6 LSM manifest encode: size and write entries in one pass instead of two](TASK-171-lsm-manifest-encode-single-pass.md) | M6 | READY | |
+| [TASK-172 M6 Persistent B-tree batch: validate record sizes once per batch instead of per op](TASK-172-btree-persistent-batch-validate-once.md) | M6 | READY | |
