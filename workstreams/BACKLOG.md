@@ -165,3 +165,4 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-165 M6 B-tree publish: validate new pages once instead of re-encoding each page](TASK-165-btree-manifest-publish-validate-once.md) | M6 | READY | |
 | [TASK-166 M6 Persistent B-tree delete of an absent key skips the write path](TASK-166-btree-persistent-delete-missing-noop.md) | M6 | READY | |
 | [TASK-167 M6 Persistent B-tree entries: reuse the validated open row count instead of a second full walk](TASK-167-btree-persistent-entries-single-walk.md) | M6 | READY | |
+| [TASK-168 M6 LSM WAL replay: decode records from one buffered read instead of per-record slicing](TASK-168-lsm-wal-replay-single-read.md) | M6 | READY | |
