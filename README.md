@@ -1,10 +1,57 @@
 # OpDB — Open Adaptive Database
 
-OpDB (formerly MELDB) is an open research project aiming to create a reliable, accessible and adaptive database management system.
+![OpDB · experimental Rust storage engine for Linux x86_64](docs/assets/opdb-alpha.jpg)
 
-**Current implementation:** a SQLite-backed Verified Lens and experimental native Rust LSM and persistent B-tree components.
+OpDB is an experimental embedded key-value store for Linux x86_64. This alpha lets you write, reopen, read, scan by prefix and delete data from the command line. Each invocation opens the database again.
 
-> **Status: research, not production.** No independent production-grade database engine or broad speed advantage over PostgreSQL, MySQL or SQLite has been established.
+**Research alpha. Use a new directory and disposable test data.** There is no stable SQL interface, file compatibility guarantee across alphas or power-loss guarantee. The Python Lens and experimental B-tree are separate research components. This demo uses the Rust LSM.
+
+[Download alpha.43](https://github.com/mel2003ru-code/OpDB/releases/tag/v0.1.0-alpha.43) · [Build and failure checks](https://github.com/mel2003ru-code/OpDB/actions/runs/52333856756) · [Verification of the published archive](https://github.com/mel2003ru-code/OpDB/actions/runs/52334459668)
+
+## Try a key that survives a restart
+
+Download `opdb-alpha-linux-x86_64-d3412d14ae3f.tar.gz` from the linked release. Open Bash in the download directory and run the following in a fresh shell. The first step checks the archive against the published SHA-256. No installation or admin rights are required.
+
+```bash
+(
+set -eu
+file=opdb-alpha-linux-x86_64-d3412d14ae3f.tar.gz
+printf '%s  %s\n' '133b82f4ee3ef4ae18819ac86c89ab52bea5293029698841587a01b11bf43e11' "$file" | sha256sum --check
+d="$(mktemp -d)"
+tar -xzf "$file" -C "$d" bin/alpha_cli
+cd "$d"
+printf 'Demo directory: %s\n' "$d" >&2
+bin/alpha_cli init store
+bin/alpha_cli put store 616263 00ff
+bin/alpha_cli get store 616263
+bin/alpha_cli scan store 61
+bin/alpha_cli delete store 616263
+bin/alpha_cli get store 616263
+)
+```
+
+The key is the hex encoding of `abc`. Its binary value is `00ff`. After the checksum line, expect these lines in order.
+
+```text
+OK
+OK
+VALUE 00ff
+ENTRY 616263 00ff
+END
+OK
+NOT_FOUND
+```
+
+The scan prefix `61` means `a`. The last line confirms the key was deleted. The example uses a fresh temporary directory. If anything differs, [open an issue](https://github.com/mel2003ru-code/OpDB/issues/new) with your Linux distribution, CPU architecture, tag, command and observed output. Use synthetic data and leave out secrets and private files.
+
+## Research and development
+
+OpDB (formerly MELDB) studies how to speed up repeated queries while preserving the original data. The [Python/SQLite reference](docs/LENS_0.1.md) maintains disposable aggregates called Lenses. The [native Rust LSM](rust/opdb-core/src/lsm/) backs the CLI. The [persistent B-tree](docs/BTREE_DESIGN.md) is a separate single-writer v0 experiment.
+
+- [Development priorities](STRATEGY.md) and [task queue](workstreams/BACKLOG.md)
+- [Benchmark method and limits](docs/benchmarks/README.md)
+- [Query surface and format decisions](docs/adr/ADR-007-query-surface-and-disk-format.md)
+- [Release policy](docs/release/ALPHA_STAGE_C2.md)
 
 ## Mission
 
@@ -13,21 +60,6 @@ OpDB (formerly MELDB) is an open research project aiming to create a reliable, a
 - Measure the full cost: builds, migrations, CPU, RAM, disk I/O, p95/p99 latency and recovery.
 - Fail closed if a derived representation is stale or cannot be validated.
 - Preserve failed experiments and reproducible evidence.
-
-## Workstreams
-
-- **TASK-001 / Safety:** Proof Gate, invariants, recovery, safe cutover (ADR-002 proposal).
-- **TASK-002 / Core:** TruthStore, ChangeLog and Lens interfaces; minimal executable prototype (ADR-003 proposal).
-- **TASK-003 / Quality:** independent oracles, failure injection, benchmarks and test-gated CI (ADR-004 proposal).
-- Ten research streams explore broader DBMS limitations; results require written handoffs.
-
-## Development rules
-
-No direct changes to production servers or existing production databases. Core and Safety submit independent branches. Quality independently verifies claims. Nothing merges solely on a benchmark win.
-
-Runnable experiments and tests are in `opdb/` and `rust/opdb-core/`. The experimental persistent B-tree has COW pages, synchronized root publication and crash/corruption checks; it remains a single-writer v0 without SQL, a native Lens or concurrent B-tree snapshots. Architecture decisions and performance claims require verified source and reproducible evidence.
-
-Repository coordination: OpDB Headquarters.
 
 ## License
 
