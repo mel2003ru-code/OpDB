@@ -145,17 +145,17 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-145 M6 M6 B-tree batch: copy-on-write path for inserts and deletes](TASK-145-btree-batch-insert-cow-path.md) | M6 | BLOCKED_OWNER | bounded candidate and compiler recovery exhausted |
 | [TASK-146 M3 Source generation counter and triggers for external writes](TASK-146-source-generation-triggers.md) | M3 | BLOCKED_OWNER | attempt_limit |
 | [TASK-147 M3 NumericTruthStore detects stale Source generation and rebuilds the Lens](TASK-147-numeric-lens-stale-generation-detection.md) | M3 | BLOCKED_OWNER | attempt_limit; replaced by TASK-154 |
-| [TASK-148 M3 PersistentTruthStore detects stale Source generation and rebuilds the Lens](TASK-148-persistent-lens-stale-generation-detection.md) | M3 | READY | depends on TASK-153 |
+| [TASK-148 M3 PersistentTruthStore detects stale Source generation and rebuilds the Lens](TASK-148-persistent-lens-stale-generation-detection.md) | M3 | READY | Implementation merged in #383. Verify remaining acceptance and measure open/write overhead only. Preserve #377 attempt history. |
 | [TASK-149 M3 Source generation counter and triggers for external writes](TASK-149-source-generation-counter.md) | M3 | BLOCKED_OWNER | attempt_limit; replaced by TASK-153 |
 | [TASK-150 M6 M6 LSM SSTable block cache: reuse decoded blocks across point gets](TASK-150-lsm-sstable-block-cache.md) | M6 | DONE | #366 |
 | [TASK-151 M6 LSM SSTable point get: skip decoding the whole block when the key is absent](TASK-151-lsm-sstable-point-get-block-skip.md) | M6 | DONE | #368 |
 | [TASK-152 M6 LSM scan_all: merge prefix sources in one pass instead of BTreeMap materialization](TASK-152-lsm-scan-all-prefix-btreemap.md) | M6 | READY | |
 | [TASK-153 M3 Source generation counter and triggers for external writes (retry)](TASK-153-source-generation-counter-v2.md) | M3 | DONE | #375 |
-| [TASK-154 M3 NumericTruthStore detects stale Source generation and rebuilds the Lens (retry)](TASK-154-numeric-lens-stale-generation-detection-v2.md) | M3 | READY | replaces TASK-147; depends on TASK-153 |
-| [TASK-155 M6 M6 B-tree batch: copy-on-write path for delete-only batches](TASK-155-btree-batch-delete-cow-path.md) | M6 | READY | |
+| [TASK-154 M3 NumericTruthStore detects stale Source generation and rebuilds the Lens (retry)](TASK-154-numeric-lens-stale-generation-detection-v2.md) | M3 | READY | Implementation merged in #383. Verify remaining acceptance and measure open/write overhead only. Preserve #378 attempt history. |
+| [TASK-155 M6 M6 B-tree batch: copy-on-write path for delete-only batches](TASK-155-btree-batch-delete-cow-path.md) | M6 | DONE | Merged in #384, manual implementation. Excluded from autonomous counts. |
 | [TASK-156 M6 LSM SSTable iter_all: reuse cached blocks instead of re-reading every block](TASK-156-lsm-sstable-iter-all-block-cache.md) | M6 | BLOCKED_OWNER | invalid premise: iter_all already uses cached_block; zero miss delta after warm cache |
 | [TASK-157 M6 Pinned B-tree root range scan with page-count accounting](TASK-157-btree-pinned-range-page-count.md) | M6 | BLOCKED_OWNER | bounded candidate attempts exhausted: model test missing BTreeMap oracle; manual/owner decision needed |
-| [TASK-158 M6 LSM SSTable iter_all: single-pass block scan without per-block cache re-lookup](TASK-158-lsm-sstable-iter-all-single-pass.md) | M6 | READY | |
+| [TASK-158 M6 LSM SSTable iter_all: single-pass block scan without per-block cache re-lookup](TASK-158-lsm-sstable-iter-all-single-pass.md) | M6 | BLOCKED_OWNER | Three attempts exhausted per [journal](https://github.com/mel2003ru-code/OpDB/issues/43#issuecomment-8103354691). |
 | [TASK-159 M6 LSM SSTable iter_all: falsifiable hypothesis on per-block cache lookup cost](TASK-159-lsm-sstable-iter-all-cache-bypass-hypothesis.md) | M6 | DONE | #388 |
 | [TASK-160 M6 Pinned B-tree root full entries scan with page-count accounting](TASK-160-btree-pinned-root-entries-scan.md) | M6 | READY | |
 | [TASK-161 M6 Pinned B-tree root point lookup with page-count accounting](TASK-161-btree-pinned-root-point-get.md) | M6 | READY | |
@@ -163,8 +163,8 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-163 M6 B-tree batch: skip per-key get lookups for put-only batches](TASK-163-btree-persistent-batch-put-lookup.md) | M6 | READY | |
 | [TASK-164 M6 Persistent B-tree put: falsifiable hypothesis on redundant pre-write point lookup](TASK-164-btree-persistent-put-lookup-hypothesis.md) | M6 | DONE | #395 |
 | [TASK-165 M6 B-tree publish: validate new pages once instead of re-encoding each page](TASK-165-btree-manifest-publish-validate-once.md) | M6 | READY | |
-| [TASK-166 M6 Persistent B-tree delete of an absent key skips the write path](TASK-166-btree-persistent-delete-missing-noop.md) | M6 | READY | |
-| [TASK-167 M6 Persistent B-tree entries: reuse the validated open row count instead of a second full walk](TASK-167-btree-persistent-entries-single-walk.md) | M6 | READY | |
-| [TASK-168 M6 LSM WAL replay: decode records from one buffered read instead of per-record slicing](TASK-168-lsm-wal-replay-single-read.md) | M6 | READY | |
+| [TASK-166 M6 Persistent B-tree delete of an absent key skips the write path](TASK-166-btree-persistent-delete-missing-noop.md) | M6 | BLOCKED_OWNER | Mixed missing/present delete success conflicts with the atomic failure required by TASK-155. Resolve semantics before retry. |
+| [TASK-167 M6 Persistent B-tree entries: reuse the validated open row count instead of a second full walk](TASK-167-btree-persistent-entries-single-walk.md) | M6 | BLOCKED_OWNER | A count cannot supply keys and values. Decide whether retaining full rows in memory is permitted and budgeted. |
+| [TASK-168 M6 LSM WAL replay: decode records from one buffered read instead of per-record slicing](TASK-168-lsm-wal-replay-single-read.md) | M6 | BLOCKED_OWNER | Tail slices already borrow. Actual repeated reads are in Db::open outside the allowed scope. See [candidate](https://github.com/mel2003ru-code/OpDB/commit/5a77b770b5ab7fb0677af9ff626767343e5deafb). Preserve BadMagic for zero bytes. |
 | [TASK-169 M6 LSM compaction merge: falsifiable hypothesis on per-key cursor peek rescans](TASK-169-lsm-compaction-cursor-peek-cost.md) | M6 | DONE | #401 |
 | [TASK-170 M6 B-tree page store open: build offsets and allocation state in one pass](TASK-170-btree-disk-open-single-pass-index.md) | M6 | READY | |
