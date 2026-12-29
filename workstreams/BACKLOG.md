@@ -174,7 +174,3 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-174 M6 LSM WAL append_batch: falsifiable hypothesis on per-batch record re-encoding](TASK-174-lsm-wal-append-batch-encode-reuse.md) | M6 | DONE | #413 |
 | [TASK-175 M6 Persistent B-tree put: single-pass batch walk instead of per-key get then batch](TASK-175-btree-persistent-batch-put-single-pass.md) | M6 | BLOCKED_OWNER | blocked; duplicate of TASK-173 and invalid author attempts |
 | [TASK-176 M6 Add configurable cache policy and budget to disk PageStore](TASK-176-btree-disk-cache-configuration-optimization.md) | M6 | READY | |
-| [TASK-177 M6 LSM backup/restore durable snapshot](TASK-177-lsm-backup-restore.md) | M6 | READY | |
-| [TASK-178 M6 LSM fault-injection at WAL and MANIFEST boundaries](TASK-178-lsm-fault-injection.md) | M6 | READY | |
-| [TASK-179 M6 Persistent B-tree backup/restore and integrity check](TASK-179-btree-disk-backup-restore.md) | M6 | READY | |
-| [TASK-180 M6 fail-closed behavior under disk-full/I-O error](TASK-180-disk-full-io-fail-closed.md) | M6 | READY | |
