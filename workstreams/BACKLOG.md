@@ -173,3 +173,4 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-173 M6 Persistent B-tree put: single COW walk instead of get then batch](TASK-173-btree-persistent-put-single-walk.md) | M6 | READY | |
 | [TASK-174 M6 LSM WAL append_batch: falsifiable hypothesis on per-batch record re-encoding](TASK-174-lsm-wal-append-batch-encode-reuse.md) | M6 | DONE | #413 |
 | [TASK-175 M6 Persistent B-tree put: single-pass batch walk instead of per-key get then batch](TASK-175-btree-persistent-batch-put-single-pass.md) | M6 | READY | |
+| [TASK-176 M6 Persistent B-tree put: single-pass batch walk with index scan instead of per-key get](TASK-176-btree-persistent-batch-put-single-pass-index-scan.md) | M6 | READY | |
