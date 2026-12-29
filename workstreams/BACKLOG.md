@@ -170,3 +170,4 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-170 M6 B-tree page store open: build offsets and allocation state in one pass](TASK-170-btree-disk-open-single-pass-index.md) | M6 | BLOCKED_OWNER | Negative result: independent lead benchmark median open 5.33 ms vs 5.81 ms baseline (-8.2%, below required -25%); PR #404 closed, test only asserted median > 0. History preserved. |
 | [TASK-171 M6 LSM manifest encode: size and write entries in one pass instead of two](TASK-171-lsm-manifest-encode-single-pass.md) | M6 | READY | |
 | [TASK-172 M6 Persistent B-tree batch: validate record sizes once per batch instead of per op](TASK-172-btree-persistent-batch-validate-once.md) | M6 | READY | |
+| [TASK-173 M6 Persistent B-tree put: single COW walk instead of get then batch](TASK-173-btree-persistent-put-single-walk.md) | M6 | READY | |
