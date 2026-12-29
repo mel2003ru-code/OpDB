@@ -7,7 +7,7 @@
 //! u16 LE, key, value] for each sorted unique key.
 //! Not compatible with existing LSM files or the in-memory page arena.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
@@ -23,7 +23,7 @@ pub const MAGIC: &[u8; 8] = b"OPDBBT0\0";
 const HEADER_SIZE: usize = 40;
 const CRC_OFFSET: usize = PAGE_SIZE - 4;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum CachePolicy { Fifo, Lru }
 
 /// Slot allocation only: excludes allocator rounding, constant fields, the
@@ -39,6 +39,19 @@ pub struct PageCacheStats {
     pub misses: u64,
     pub evictions: u64,
     pub page_file_reads: u64,
+}
+
+impl PageCacheStats {
+    /// Fraction of lookups that missed; zero when no lookup has happened yet.
+    pub fn miss_rate(&self) -> f64 {
+        let total = self.hits.saturating_add(self.misses);
+        if total == 0 { 0.0 } else { self.misses as f64 / total as f64 }
+    }
+
+    /// Bytes currently held by cached page slots.
+    pub fn bytes_cached(&self) -> usize {
+        self.cached_pages.saturating_mul(self.slot_bytes)
+    }
 }
 
 struct CacheSlot { id: u64, bytes: [u8; PAGE_SIZE] }
@@ -175,6 +188,7 @@ pub struct PageStore {
     next_id: Option<u64>,
     failed: bool,
     cache: PageCache,
+    cache_config: BTreeMap<CachePolicy, usize>,
 }
 
 fn lock_page_file(file: File) -> Result<OwnedLock, PageStoreError> {
@@ -191,7 +205,7 @@ impl PageStore {
     pub fn create(path: impl AsRef<Path>) -> Result<Self, PageStoreError> {
         let file = OpenOptions::new().read(true).write(true).create_new(true).open(path)?;
         let file = lock_page_file(file)?;
-        Ok(Self { file: std::sync::Arc::new(file), offsets: HashMap::new(), allocated: HashSet::new(), next_id: Some(1), failed: false, cache: PageCache::default() })
+        Ok(Self { file: std::sync::Arc::new(file), offsets: HashMap::new(), allocated: HashSet::new(), next_id: Some(1), failed: false, cache: PageCache::default(), cache_config: BTreeMap::new() })
     }
 
     /// Opens an existing page file, validates every page and rebuilds the ID map.
@@ -227,6 +241,7 @@ impl PageStore {
             next_id: max_id.checked_add(1),
             failed: false,
             cache: PageCache::default(),
+            cache_config: BTreeMap::new(),
         })
     }
 
@@ -241,10 +256,15 @@ impl PageStore {
         self.ensure_healthy()?;
         let new = PageCache::configured(policy, budget_bytes)?;
         self.cache = new;
+        self.cache_config.insert(policy, budget_bytes);
         Ok(())
     }
 
     pub fn cache_stats(&self) -> PageCacheStats { self.cache.stats() }
+
+    /// Policies configured so far, each mapped to the budget it was last
+    /// configured with. Failed configurations leave this map unchanged.
+    pub fn cache_config(&self) -> &BTreeMap<CachePolicy, usize> { &self.cache_config }
 
     /// Allocates a unique, nonzero page ID for a subsequent append.
     pub fn allocate_page_id(&mut self) -> Result<u64, PageStoreError> {
