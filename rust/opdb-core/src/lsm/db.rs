@@ -90,6 +90,7 @@ pub struct Db {
     closed: bool,
     /// Compact automatically at the end of `flush` once this many tables exist (`None`: only `compact()`).
     compact_at: Option<usize>,
+    block_budget: usize,
     recovered_orphans: Vec<String>,
     crash_point: Option<CrashPoint>,
 }
@@ -195,7 +196,7 @@ impl Db {
         sync_dir(&dir)?;
         Ok(Db { directory_lock: Some(directory_lock), dir, policy, mem, wal,
             wal_path, wal_seq, tables, torn, closed: false, compact_at: None,
-            recovered_orphans, crash_point: None })
+            block_budget: 0, recovered_orphans, crash_point: None })
     }
 
     /// Sorted names successfully removed during this open. A removed incomplete
@@ -320,6 +321,9 @@ impl Db {
         self.wal_seq = seq + 1;
         self.wal_path = self.dir.join(wal_name(seq + 1));
         self.tables.push((entry, table));
+        if self.block_budget > 0 {
+            self.reset_point_caches();
+        }
         self.mem = Memtable::new();
         if self.compact_at.map_or(false, |n| self.tables.len() >= n) {
             self.compact()?;
@@ -395,7 +399,40 @@ impl Db {
         }
         self.interrupt_at(CrashPoint::AfterOldFilesDeleted)?;
         self.tables.extend(opened);
+        self.reset_point_caches();
         Ok(())
+    }
+
+    /// Enable verified point reads from immutable blocks. The handle starts with
+    /// caching off. Zero disables it. The budget counts retained block buffers
+    /// and offset arrays across all tables, excluding map and allocator overhead.
+    /// Cached bytes are a snapshot. Reopen to recheck the underlying files.
+    /// Scans and compaction always read and validate their input from storage.
+    pub fn configure_block_cache(&mut self, budget_bytes: usize) -> Result<()> {
+        if self.closed {
+            return Err(Error::Closed);
+        }
+        self.block_budget = budget_bytes;
+        self.reset_point_caches();
+        Ok(())
+    }
+
+    fn reset_point_caches(&mut self) {
+        // Divide a single budget evenly. Assign any remainder newest first.
+        let n = self.tables.len().max(1);
+        let (share, extra) = (self.block_budget / n, self.block_budget % n);
+        for (i, (_, table)) in self.tables.iter_mut().rev().enumerate() {
+            table.configure_point_cache(share + usize::from(i < extra));
+        }
+    }
+
+    /// (hits, misses, charged bytes) since the last configuration or table
+    /// set change. A single query may touch more than one table.
+    pub fn block_cache_stats(&self) -> (u64, u64, usize) {
+        self.tables.iter().fold((0u64, 0u64, 0usize), |(h, m, bytes), (_, t)| {
+            let (hits, misses) = t.block_cache_stats();
+            (h.saturating_add(hits), m.saturating_add(misses), bytes + t.cache_bytes())
+        })
     }
 
     /// Number of live SSTables.
@@ -500,6 +537,10 @@ impl Db {
 
     pub fn close(&mut self) -> Result<()> {
         self.closed = true;
+        if self.block_budget > 0 {
+            self.block_budget = 0;
+            self.reset_point_caches();
+        }
         let result = match self.wal.take() {
             Some(mut w) => w.close(),
             None => Ok(()),

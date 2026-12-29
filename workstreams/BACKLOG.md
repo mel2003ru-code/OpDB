@@ -174,3 +174,4 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-174 M6 LSM WAL append_batch: falsifiable hypothesis on per-batch record re-encoding](TASK-174-lsm-wal-append-batch-encode-reuse.md) | M6 | DONE | #413 |
 | [TASK-175 M6 Persistent B-tree put: single-pass batch walk instead of per-key get then batch](TASK-175-btree-persistent-batch-put-single-pass.md) | M6 | READY | |
 | [TASK-176 M6 Add configurable cache policy and budget to disk PageStore](TASK-176-btree-disk-cache-configuration-optimization.md) | M6 | READY | |
+| [TASK-177 M6 LSM verified point reads and bounded cache](TASK-177-lsm-verified-reads.md) | M6 | IN_PROGRESS | |
