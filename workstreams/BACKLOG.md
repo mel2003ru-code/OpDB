@@ -179,3 +179,4 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-179 M6 LSM manifest read: falsifiable hypothesis on per-entry BTreeMap lookup cost](TASK-179-lsm-manifest-read-btreemap-lookup.md) | M6 | READY | |
 | [TASK-180 M6 LSM manifest read: decode entries in one pass without per-entry re-slicing](TASK-180-lsm-manifest-read-single-pass-decode.md) | M6 | READY | |
 | [TASK-181 M6 B-tree manifest open: build offsets and allocation state in one pass](TASK-181-btree-manifest-open-single-pass.md) | M6 | READY | |
+| [TASK-182 M6 LSM compaction merge: single-pass k-way merge without BTreeMap materialization](TASK-182-lsm-compaction-merge-btreemap.md) | M6 | READY | |
