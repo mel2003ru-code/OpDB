@@ -185,11 +185,14 @@ fn task_179_manifest_read_error_cases_unchanged() {
         write_manifest(dir.path(), &entries).expect("write_manifest");
         let manifest = dir.path().join(MANIFEST_NAME);
         let bytes = fs::read(&manifest).expect("read manifest bytes");
-        // Keep the header and CRC trailer but drop part of the entry body, so
-        // the CRC still covers a shorter body and the count no longer matches.
+        // Drop part of the entry body while keeping the CRC trailer, so the
+        // CRC still covers a shorter body and the count no longer matches.
         assert!(bytes.len() > 20, "manifest must have a body to truncate");
         let truncated_len = bytes.len() - 8;
-        fs::write(&manifest, &bytes[..truncated_len]).expect("write truncated manifest");
+        let mut truncated = bytes[..truncated_len].to_vec();
+        let crc = bytes[bytes.len() - 4..].to_vec();
+        truncated.extend_from_slice(&crc);
+        fs::write(&manifest, &truncated).expect("write truncated manifest");
         match read_manifest(dir.path()) {
             Err(Error::Corrupt { .. }) => {}
             other => panic!("expected Error::Corrupt for truncated body, got {other:?}"),
@@ -227,6 +230,6 @@ fn task_179_manifest_read_per_entry_cost_is_flat() {
     assert!(
         ratio <= MAX_GROWTH_RATIO,
         "per-entry cost grew {ratio:.3}x from 100 to 5000 entries (threshold {MAX_GROWTH_RATIO}x); \
-         hypothesis of per-entry BTreeMap-dominated cost is not falsified"
+         hypothesis of per-entry BTreeMap-dominated cost survives (not falsified)"
     );
 }
