@@ -148,85 +148,76 @@ pub struct SsTable {
     cache: RefCell<BlockCache>,
 }
 
-/// Opt-in decoded-block cache. `budget_bytes == 0` disables it entirely.
+/// Constructed only after CRC, lengths, flags, first key and ordering pass.
+/// Offsets are relative to the immutable body (block lengths on disk are u32).
+struct VerifiedBlock {
+    body: Vec<u8>,
+    offsets: Vec<u32>,
+}
+
+impl VerifiedBlock {
+    fn charge(&self) -> usize {
+        self.body.capacity() + self.offsets.capacity() * std::mem::size_of::<u32>()
+    }
+
+    fn entry(&self, offset: u32) -> (&[u8], Option<&[u8]>) {
+        let i = offset as usize;
+        let start = i + ENTRY_HEAD;
+        let end = start + u32_at(&self.body, i + 1) as usize;
+        let value = (self.body[i] == 1).then(|| {
+            &self.body[end..end + u32_at(&self.body, i + 5) as usize]
+        });
+        (&self.body[start..end], value)
+    }
+
+    fn find(&self, key: &[u8]) -> Option<Option<Vec<u8>>> {
+        let n = self.offsets.binary_search_by(|&o| self.entry(o).0.cmp(key)).ok()?;
+        Some(self.entry(self.offsets[n]).1.map(<[u8]>::to_vec))
+    }
+}
+
+#[derive(Default)]
 struct BlockCache {
     budget_bytes: usize,
-    blocks: BTreeMap<u32, Vec<Entry>>,
+    // Db uses FIFO for point reads and bypasses the cache on scans.
+    // Standalone tables retain lowest-index eviction and cached scans.
+    point_fifo: Option<VecDeque<usize>>,
+    blocks: BTreeMap<usize, VerifiedBlock>,
     used_bytes: usize,
     hits: u64,
     misses: u64,
 }
 
 impl BlockCache {
-    fn disabled() -> Self {
-        BlockCache { budget_bytes: 0, blocks: BTreeMap::new(), used_bytes: 0, hits: 0, misses: 0 }
-    }
-
-    fn enabled(&self) -> bool {
-        self.budget_bytes > 0
-    }
-
-    fn clear(&mut self) {
-        self.blocks.clear();
-        self.used_bytes = 0;
-    }
-
-    fn lookup(&mut self, i: usize) -> Option<Vec<Entry>> {
-        if !self.enabled() {
-            return None;
-        }
-        let key = u32::try_from(i).ok()?;
-        match self.blocks.get(&key) {
-            Some(block) => {
-                self.hits = self.hits.saturating_add(1);
-                Some(block.clone())
-            }
-            None => {
-                self.misses = self.misses.saturating_add(1);
-                None
+    fn invalidate(&mut self, i: usize) {
+        if let Some(old) = self.blocks.remove(&i) {
+            self.used_bytes -= old.charge();
+            if let Some(queue) = &mut self.point_fifo {
+                queue.retain(|&key| key != i);
             }
         }
     }
 
-    /// Admits a validated block, evicting lowest-index entries until the
-    /// running byte total fits the budget. A block larger than the whole
-    /// budget is simply not cached.
-    fn admit(&mut self, i: usize, block: &[Entry]) {
-        if !self.enabled() {
-            return;
-        }
-        let key = match u32::try_from(i) {
-            Ok(k) => k,
-            Err(_) => return,
-        };
-        let bytes = block_bytes(block);
+    // Only called on a miss. A block enters the queue exactly once.
+    fn admit(&mut self, i: usize, block: VerifiedBlock) {
+        let bytes = block.charge();
         if bytes > self.budget_bytes {
             return;
         }
-        if let Some(prev) = self.blocks.remove(&key) {
-            self.used_bytes = self.used_bytes.saturating_sub(block_bytes(&prev));
-        }
-        while self.used_bytes.saturating_add(bytes) > self.budget_bytes {
-            let oldest = match self.blocks.keys().next().copied() {
-                Some(k) => k,
-                None => break,
+        while self.used_bytes > self.budget_bytes - bytes {
+            let first = match &mut self.point_fifo {
+                Some(queue) => queue.pop_front().expect("nonempty point cache"),
+                None => *self.blocks.keys().next().expect("nonempty block cache"),
             };
-            if let Some(evicted) = self.blocks.remove(&oldest) {
-                self.used_bytes = self.used_bytes.saturating_sub(block_bytes(&evicted));
-            }
+            let old = self.blocks.remove(&first).expect("resident block");
+            self.used_bytes -= old.charge();
         }
-        self.used_bytes = self.used_bytes.saturating_add(bytes);
-        self.blocks.insert(key, block.to_vec());
+        self.used_bytes += bytes;
+        self.blocks.insert(i, block);
+        if let Some(queue) = &mut self.point_fifo {
+            queue.push_back(i);
+        }
     }
-}
-
-/// Approximate resident size of a decoded block: key and value bytes plus
-/// per-entry bookkeeping.
-fn block_bytes(block: &[Entry]) -> usize {
-    block.iter().fold(0usize, |acc, (k, v)| {
-        let vl = v.as_ref().map_or(0, Vec::len);
-        acc.saturating_add(k.len()).saturating_add(vl).saturating_add(24)
-    })
 }
 
 fn u32_at(b: &[u8], at: usize) -> u32 {
@@ -401,7 +392,7 @@ impl SsTable {
         if at != body.len() || expect_offset != index_offset || (count == 0 && entries != 0) {
             return Err(Error::Corrupt { offset: index_offset });
         }
-        Ok(SsTable { file: RefCell::new(file), index, entries, cache: RefCell::new(BlockCache::disabled()) })
+        Ok(SsTable { file: RefCell::new(file), index, entries, cache: RefCell::new(BlockCache::default()) })
     }
 
     /// Number of entries (tombstones included), from the footer.
@@ -413,16 +404,21 @@ impl SsTable {
         self.entries == 0
     }
 
-    /// Opt-in decoded-block cache bounded by `budget_bytes`. A budget of 0
-    /// disables the cache (the default). Successful configuration clears any
-    /// previously cached blocks and resets the hit/miss counters.
+    /// Cache verified block bodies and entry offsets. Zero (default) disables
+    /// caching. Reconfiguration drops all previous buffers and counters.
     pub fn configure_block_cache(&mut self, budget_bytes: usize) -> Result<()> {
-        let mut cache = self.cache.borrow_mut();
-        cache.budget_bytes = budget_bytes;
-        cache.clear();
-        cache.hits = 0;
-        cache.misses = 0;
+        *self.cache.get_mut() = BlockCache { budget_bytes, ..BlockCache::default() };
         Ok(())
+    }
+
+    pub(super) fn configure_point_cache(&mut self, budget_bytes: usize) {
+        *self.cache.get_mut() = BlockCache {
+            budget_bytes, point_fifo: Some(VecDeque::new()), ..BlockCache::default()
+        };
+    }
+
+    pub(super) fn cache_bytes(&self) -> usize {
+        self.cache.borrow().used_bytes
     }
 
     /// `(hits, misses)` observed by the block cache since configuration.
@@ -431,52 +427,75 @@ impl SsTable {
         (cache.hits, cache.misses)
     }
 
-    /// Serves a validated block from the cache when possible, otherwise reads
-    /// and validates it from disk and admits it on success. A block that fails
-    /// CRC or entry validation is never admitted and its error is returned
-    /// unchanged; a failed read also drops any cached state for that block.
+    fn with_verified_block<T>(&self, i: usize, read: impl FnOnce(&VerifiedBlock) -> T) -> Result<T> {
+        let mut cache = self.cache.borrow_mut();
+        if let Some(block) = cache.blocks.get(&i) {
+            let result = read(block);
+            cache.hits = cache.hits.saturating_add(1);
+            return Ok(result);
+        }
+        cache.misses = cache.misses.saturating_add(1);
+        let body = self.read_block_body(i)?;
+        let mut offsets = Vec::new();
+        self.visit_entries(i, &body, |offset, _, _| offsets.push(offset as u32))?;
+        let block = VerifiedBlock { body, offsets };
+        let result = read(&block);
+        cache.admit(i, block);
+        Ok(result)
+    }
+
     fn cached_block(&self, i: usize) -> Result<Vec<Entry>> {
-        if let Some(block) = self.cache.borrow_mut().lookup(i) {
-            return Ok(block);
-        }
-        match self.read_block(i) {
-            Ok(block) => {
-                self.cache.borrow_mut().admit(i, &block);
-                Ok(block)
+        let cache = self.cache.borrow();
+        if cache.budget_bytes == 0 || cache.point_fifo.is_some() {
+            drop(cache);
+            let block = self.read_block(i);
+            if block.is_err() {
+                self.cache.borrow_mut().invalidate(i);
             }
-            Err(e) => {
-                let mut cache = self.cache.borrow_mut();
-                if let Ok(key) = u32::try_from(i) {
-                    if let Some(stale) = cache.blocks.remove(&key) {
-                        cache.used_bytes = cache.used_bytes.saturating_sub(block_bytes(&stale));
-                    }
-                }
-                Err(e)
-            }
+            return block;
         }
+        drop(cache);
+        self.with_verified_block(i, |block| {
+            block.offsets.iter().map(|&offset| {
+                let (k, v) = block.entry(offset);
+                (k.to_vec(), v.map(<[u8]>::to_vec))
+            }).collect()
+        })
     }
 
     fn crc32_fast(data: &[u8]) -> u32 {
         use std::sync::OnceLock;
-        static TABLE: OnceLock<[u32; 256]> = OnceLock::new();
-        let table = TABLE.get_or_init(|| {
-            let mut table = [0u32; 256];
-            let mut i = 0usize;
-            while i < 256 {
-                let mut c = i as u32;
-                let mut bit = 0;
-                while bit < 8 {
-                    c = if c & 1 == 1 { (c >> 1) ^ 0xEDB8_8320 } else { c >> 1 };
-                    bit += 1;
+        // IEEE CRC-32, reflected. Row n advances a one-byte remainder by
+        // n more zero bytes. Process eight input bytes per dependency step.
+        static TABLES: OnceLock<[[u32; 256]; 8]> = OnceLock::new();
+        let t = TABLES.get_or_init(|| {
+            let mut rows = [[0u32; 256]; 8];
+            for (i, slot) in rows[0].iter_mut().enumerate() {
+                let mut x = i as u32;
+                for _ in 0..8 {
+                    x = (x >> 1) ^ (0xedb88320 & 0u32.wrapping_sub(x & 1));
                 }
-                table[i] = c;
-                i += 1;
+                *slot = x;
             }
-            table
+            for n in 1..8 {
+                for i in 0..256 {
+                    let x = rows[n - 1][i];
+                    rows[n][i] = (x >> 8) ^ rows[0][x as u8 as usize];
+                }
+            }
+            rows
         });
         let mut crc = !0u32;
-        for &b in data {
-            crc = (crc >> 8) ^ table[((crc ^ (b as u32)) & 0xff) as usize];
+        let mut chunks = data.chunks_exact(8);
+        for chunk in &mut chunks {
+            let a = (crc ^ u32_at(chunk, 0)).to_le_bytes();
+            crc = t[7][a[0] as usize] ^ t[6][a[1] as usize]
+                ^ t[5][a[2] as usize] ^ t[4][a[3] as usize]
+                ^ t[3][chunk[4] as usize] ^ t[2][chunk[5] as usize]
+                ^ t[1][chunk[6] as usize] ^ t[0][chunk[7] as usize];
+        }
+        for &b in chunks.remainder() {
+            crc = (crc >> 8) ^ t[0][(crc as u8 ^ b) as usize];
         }
         !crc
     }
@@ -506,8 +525,13 @@ impl SsTable {
 
     // Validate the entire block, including entries after a point match.
     fn visit_block(&self, i: usize, mut visit: impl FnMut(&[u8], Option<&[u8]>)) -> Result<()> {
-        let e = &self.index[i];
         let body = self.read_block_body(i)?;
+        self.visit_entries(i, &body, |_, k, v| visit(k, v))
+    }
+
+    fn visit_entries(&self, i: usize, body: &[u8],
+                     mut visit: impl FnMut(usize, &[u8], Option<&[u8]>)) -> Result<()> {
+        let e = &self.index[i];
         let mut at = 0usize;
         let mut prev: Option<&[u8]> = None;
         let mut first = true;
@@ -515,9 +539,10 @@ impl SsTable {
             if body.len() < at + ENTRY_HEAD {
                 return Err(Error::Corrupt { offset: e.offset });
             }
+            let offset = at;
             let flag = body[at];
-            let klen = u32_at(&body, at + 1) as usize;
-            let vlen = u32_at(&body, at + 5) as usize;
+            let klen = u32_at(body, at + 1) as usize;
+            let vlen = u32_at(body, at + 5) as usize;
             at += ENTRY_HEAD;
             let end = match at.checked_add(klen).and_then(|n| n.checked_add(vlen)) {
                 Some(end) if end <= body.len() && (flag == 1 || (flag == 0 && vlen == 0)) => end,
@@ -536,7 +561,7 @@ impl SsTable {
                 }
             }
             prev = Some(k);
-            visit(k, (flag == 1).then(|| &body[at + klen..end]));
+            visit(offset, k, (flag == 1).then(|| &body[at + klen..end]));
             at = end;
         }
         if first {
@@ -552,10 +577,7 @@ impl SsTable {
             return Ok(None);
         }
         let i = after - 1;
-        if let Some(block) = self.cache.borrow_mut().lookup(i) {
-            return Ok(block.into_iter().find(|(k, _)| k.as_slice() == key).map(|(_, v)| v));
-        }
-        if !self.cache.borrow().enabled() {
+        if self.cache.borrow().budget_bytes == 0 {
             let mut found = None;
             self.visit_block(i, |k, v| {
                 if k == key {
@@ -564,12 +586,7 @@ impl SsTable {
             })?;
             return Ok(found);
         }
-        let block = self.read_block(i)?;
-        let Ok(at) = block.binary_search_by(|(k, _)| k.as_slice().cmp(key)) else {
-            return Ok(None);
-        };
-        self.cache.borrow_mut().admit(i, &block);
-        Ok(Some(block[at].1.clone()))
+        self.with_verified_block(i, |block| block.find(key))
     }
 
     /// Every entry in key order; reads and verifies every block and the entry count.
@@ -582,5 +599,22 @@ impl SsTable {
             return Err(Error::Corrupt { offset: 0 });
         }
         Ok(all)
+    }
+}
+
+#[cfg(test)]
+mod checksum_tests {
+    #[test]
+    fn block_crc_matches_bitwise_writer_including_unaligned_tails() {
+        let data: Vec<u8> = (0..8200u32)
+            .map(|n| n.wrapping_mul(2654435761).rotate_left(n % 31) as u8)
+            .collect();
+        assert_eq!(super::SsTable::crc32_fast(b"123456789"), 0xcbf43926);
+        for start in 0..8 {
+            for len in (0..72).chain(4080..4112).chain(8184..8193) {
+                let bytes = &data[start..start + len];
+                assert_eq!(super::SsTable::crc32_fast(bytes), crate::crc32(bytes));
+            }
+        }
     }
 }
