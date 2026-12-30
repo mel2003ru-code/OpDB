@@ -465,37 +465,66 @@ impl SsTable {
 
     fn crc32_fast(data: &[u8]) -> u32 {
         use std::sync::OnceLock;
-        // IEEE CRC-32, reflected. Row n advances a one-byte remainder by
-        // n more zero bytes. Process eight input bytes per dependency step.
-        static TABLES: OnceLock<[[u32; 256]; 8]> = OnceLock::new();
-        let t = TABLES.get_or_init(|| {
-            let mut rows = [[0u32; 256]; 8];
-            for (i, slot) in rows[0].iter_mut().enumerate() {
-                let mut x = i as u32;
-                for _ in 0..8 {
-                    x = (x >> 1) ^ (0xedb88320 & 0u32.wrapping_sub(x & 1));
-                }
-                *slot = x;
-            }
-            for n in 1..8 {
-                for i in 0..256 {
-                    let x = rows[n - 1][i];
-                    rows[n][i] = (x >> 8) ^ rows[0][x as u8 as usize];
-                }
-            }
-            rows
-        });
         let mut crc = !0u32;
-        let mut chunks = data.chunks_exact(8);
-        for chunk in &mut chunks {
-            let a = (crc ^ u32_at(chunk, 0)).to_le_bytes();
-            crc = t[7][a[0] as usize] ^ t[6][a[1] as usize]
-                ^ t[5][a[2] as usize] ^ t[4][a[3] as usize]
-                ^ t[3][chunk[4] as usize] ^ t[2][chunk[5] as usize]
-                ^ t[1][chunk[6] as usize] ^ t[0][chunk[7] as usize];
+        // The slicing-by-8 loop is faster once optimized. Unoptimized debug
+        // builds (including `cargo test`) pay about twice as much for its
+        // extra indexing as for the byte-at-a-time lookup, so debug keeps the
+        // simple loop. Both paths compute the same reflected IEEE CRC-32.
+        #[cfg(debug_assertions)]
+        {
+            static TABLE: OnceLock<[u32; 256]> = OnceLock::new();
+            let table = TABLE.get_or_init(|| {
+                let mut table = [0u32; 256];
+                let mut i = 0usize;
+                while i < 256 {
+                    let mut c = i as u32;
+                    let mut bit = 0;
+                    while bit < 8 {
+                        c = if c & 1 == 1 { (c >> 1) ^ 0xEDB8_8320 } else { c >> 1 };
+                        bit += 1;
+                    }
+                    table[i] = c;
+                    i += 1;
+                }
+                table
+            });
+            for &b in data {
+                crc = (crc >> 8) ^ table[((crc ^ (b as u32)) & 0xff) as usize];
+            }
         }
-        for &b in chunks.remainder() {
-            crc = (crc >> 8) ^ t[0][(crc as u8 ^ b) as usize];
+        #[cfg(not(debug_assertions))]
+        {
+            // IEEE CRC-32, reflected. Row n advances a one-byte remainder by
+            // n more zero bytes. Process eight input bytes per dependency step.
+            static TABLES: OnceLock<[[u32; 256]; 8]> = OnceLock::new();
+            let t = TABLES.get_or_init(|| {
+                let mut rows = [[0u32; 256]; 8];
+                for (i, slot) in rows[0].iter_mut().enumerate() {
+                    let mut x = i as u32;
+                    for _ in 0..8 {
+                        x = (x >> 1) ^ (0xedb88320 & 0u32.wrapping_sub(x & 1));
+                    }
+                    *slot = x;
+                }
+                for n in 1..8 {
+                    for i in 0..256 {
+                        let x = rows[n - 1][i];
+                        rows[n][i] = (x >> 8) ^ rows[0][x as u8 as usize];
+                    }
+                }
+                rows
+            });
+            let mut chunks = data.chunks_exact(8);
+            for chunk in &mut chunks {
+                let a = (crc ^ u32_at(chunk, 0)).to_le_bytes();
+                crc = t[7][a[0] as usize] ^ t[6][a[1] as usize]
+                    ^ t[5][a[2] as usize] ^ t[4][a[3] as usize]
+                    ^ t[3][chunk[4] as usize] ^ t[2][chunk[5] as usize]
+                    ^ t[1][chunk[6] as usize] ^ t[0][chunk[7] as usize];
+            }
+            for &b in chunks.remainder() {
+                crc = (crc >> 8) ^ t[0][(crc as u8 ^ b) as usize];
+            }
         }
         !crc
     }
