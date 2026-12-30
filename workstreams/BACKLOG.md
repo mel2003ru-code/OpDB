@@ -181,4 +181,4 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-181 M6 B-tree manifest open: build offsets and allocation state in one pass](TASK-181-btree-manifest-open-single-pass.md) | M6 | READY | |
 | [TASK-182 M6 LSM compaction merge: single-pass k-way merge without BTreeMap materialization](TASK-182-lsm-compaction-merge-btreemap.md) | M6 | READY | |
 | [TASK-183 M6 LSM compaction merge: advance each cursor once per key instead of re-peeking every stream](TASK-183-lsm-compaction-cursor-advance-single-pass.md) | M6 | READY | |
-| [TASK-184 M6 B-tree publish: falsifiable hypothesis on per-page re-encode cost in publish](TASK-184-btree-manifest-publish-page-encode-hypothesis.md) | M6 | IN_PROGRESS | |
+| [TASK-184 M6 B-tree publish: falsifiable hypothesis on per-page re-encode cost in publish](TASK-184-btree-manifest-publish-page-encode-hypothesis.md) | M6 | DONE | #436 |
