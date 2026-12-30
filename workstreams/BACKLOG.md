@@ -177,3 +177,4 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-177 M6 Benchmark configurable cache policy and budget on DiskPageStore](TASK-177-btree-disk-cache-configuration-benchmark.md) | M6 | READY | |
 | [TASK-178 M6 Persistent B-tree range_with_page_count: prune subtrees outside bounds](TASK-178-btree-persistent-range-page-count.md) | M6 | READY | |
 | [TASK-179 M6 LSM manifest read: falsifiable hypothesis on per-entry BTreeMap lookup cost](TASK-179-lsm-manifest-read-btreemap-lookup.md) | M6 | READY | |
+| [TASK-180 M6 LSM manifest read: decode entries in one pass without per-entry re-slicing](TASK-180-lsm-manifest-read-single-pass-decode.md) | M6 | READY | |
