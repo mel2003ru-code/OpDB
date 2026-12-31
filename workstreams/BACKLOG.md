@@ -187,3 +187,4 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-187 M6 Persistent B-tree batch: report pages read per batch](TASK-187-btree-persistent-batch-page-count.md) | M6 | READY | |
 | [TASK-188 M6 Persistent B-tree put: report pages read per point put](TASK-188-btree-persistent-put-page-count.md) | M6 | DONE | #443 |
 | [TASK-189 M6 LSM WAL repair: falsifiable hypothesis on full-file rescan cost](TASK-189-lsm-wal-repair-tail-scan-hypothesis.md) | M6 | READY | |
+| [TASK-190 M6 LSM WAL repair: truncate the torn tail in place instead of rewriting the whole segment](TASK-190-lsm-wal-repair-truncate-in-place.md) | M6 | READY | |
