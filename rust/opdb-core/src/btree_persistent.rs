@@ -135,14 +135,38 @@ impl PersistentBTree {
     }
 
     pub fn entries(&mut self) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
+        let mut pages_read = 0usize;
+        self.entries_counted(&mut pages_read)
+    }
+
+    /// Same traversal as `entries`, additionally counting every page read.
+    fn entries_counted(&mut self, pages_read: &mut usize) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
         self.ensure_healthy()?;
         let root = self.publisher.root().expect("published root").root_id;
         let mut entries = Vec::new();
-        if let Err(error) = Self::walk(&mut self.publisher, root, &mut entries) {
+        if let Err(error) = Self::walk_counted(&mut self.publisher, root, &mut entries, pages_read) {
             self.poisoned = true;
             return Err(PersistentError::Storage(error));
         }
         Ok(entries)
+    }
+
+    fn walk_counted(
+        publisher: &mut RootPublisher, id: u64,
+        out: &mut Vec<(Vec<u8>, Vec<u8>)>, pages_read: &mut usize,
+    ) -> std::result::Result<(), ManifestError> {
+        let page = publisher.read_page(id)?;
+        *pages_read += 1;
+        if page.children.is_empty() {
+            out.extend(page.entries);
+        } else {
+            for (i, entry) in page.entries.into_iter().enumerate() {
+                Self::walk_counted(publisher, page.children[i], out, pages_read)?;
+                out.push(entry);
+            }
+            Self::walk_counted(publisher, *page.children.last().unwrap(), out, pages_read)?;
+        }
+        Ok(())
     }
 
     /// Inclusive ordered range scan. Skip whole child subtrees when their
@@ -260,12 +284,13 @@ impl PersistentBTree {
     /// IDs or modifying durable bytes. A larger value that cannot be encoded
     /// in its current node falls back to the full size-aware rebuild.
     fn plan_existing_replacement(
-        &mut self, key: &[u8], value: &[u8], generation: u64,
+        &mut self, key: &[u8], value: &[u8], generation: u64, pages_read: &mut usize,
     ) -> Result<Option<Vec<(DiskPage, Option<usize>)>>> {
         let mut current_id = self.publisher.root().expect("published root").root_id;
         let mut path = Vec::new();
         loop {
             let page = self.read_page(current_id)?;
+            *pages_read += 1;
             match page.entries.binary_search_by(|(k, _)| k.as_slice().cmp(key)) {
                 Ok(index) => {
                     let mut modified = page;
@@ -313,8 +338,10 @@ impl PersistentBTree {
         keys: &[Vec<u8>],
         generation: u64,
         scan: &mut DeleteScan,
+        pages_read: &mut usize,
     ) -> Result<Option<PlannedDelete>> {
         let page = self.read_page(id)?;
+        *pages_read += 1;
         if page.children.is_empty() {
             let mut entries = Vec::with_capacity(page.entries.len());
             let mut removed = 0usize;
@@ -367,7 +394,7 @@ impl PersistentBTree {
             if group.is_empty() {
                 continue;
             }
-            if let Some(child) = self.plan_delete_node(page.children[index], group, generation, scan)? {
+            if let Some(child) = self.plan_delete_node(page.children[index], group, generation, scan, pages_read)? {
                 child_plans.push((index, child));
             }
         }
@@ -398,9 +425,30 @@ impl PersistentBTree {
         self.batch_with_hook(ops, |_| Ok(()))
     }
 
+    /// Applies `ops` exactly like `batch` and additionally reports how many
+    /// pages were read while validating and applying the batch. The count is
+    /// produced by the same single-pass batch path, so no second traversal is
+    /// performed. An empty batch reads no pages and reports `(committed_len, 0)`.
+    /// The count is diagnostic evidence of page reads, not a latency or
+    /// durability claim.
+    pub fn batch_with_page_count(&mut self, ops: &[Mutation]) -> Result<(usize, usize)> {
+        let mut pages_read = 0usize;
+        let applied = self.batch_inner(ops, |_| Ok(()), &mut pages_read)?;
+        Ok((applied, pages_read))
+    }
+
     /// The hook is solely for fault injection in tests; it runs after named
     /// syscall boundaries and must not be used to claim power-loss safety.
     pub fn batch_with_hook<F>(&mut self, ops: &[Mutation], hook: F) -> Result<usize>
+    where F: FnMut(CommitBoundary) -> io::Result<()>
+    {
+        let mut pages_read = 0usize;
+        self.batch_inner(ops, hook, &mut pages_read)
+    }
+
+    fn batch_inner<F>(
+        &mut self, ops: &[Mutation], hook: F, pages_read: &mut usize,
+    ) -> Result<usize>
     where F: FnMut(CommitBoundary) -> io::Result<()>
     {
         self.ensure_healthy()?;
@@ -436,7 +484,7 @@ impl PersistentBTree {
         if let [Mutation::Put(key, value)] = ops {
             let generation = self.generation().checked_add(1)
                 .ok_or(PersistentError::Storage(ManifestError::GenerationExhausted))?;
-            if let Some(path) = self.plan_existing_replacement(key, value, generation)? {
+            if let Some(path) = self.plan_existing_replacement(key, value, generation, pages_read)? {
                 let (pages, root) = self.emit_replacement_path(path, generation)?;
                 if let Err(error) = self.publisher.publish_with_hook(&pages, root, hook) {
                     self.poisoned = true;
@@ -462,7 +510,7 @@ impl PersistentBTree {
                 .ok_or(PersistentError::Storage(ManifestError::GenerationExhausted))?;
             let root_id = self.publisher.root().expect("published root").root_id;
             let mut scan = DeleteScan::default();
-            let plan = self.plan_delete_node(root_id, &keys, generation, &mut scan)?;
+            let plan = self.plan_delete_node(root_id, &keys, generation, &mut scan, pages_read)?;
             if scan.missing > 0 {
                 if scan.found == 0 {
                     return Ok(self.committed_len);
@@ -509,7 +557,7 @@ impl PersistentBTree {
             }
         }
 
-        let mut current = self.entries()?.into_iter().peekable();
+        let mut current = self.entries_counted(pages_read)?.into_iter().peekable();
         let mut entries = Vec::with_capacity(current.len().saturating_add(unique.len()));
         for mutation in unique {
             let key = Self::mutation_key(mutation);
