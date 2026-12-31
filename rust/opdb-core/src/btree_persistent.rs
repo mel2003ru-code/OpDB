@@ -219,6 +219,34 @@ impl PersistentBTree {
         Ok(old)
     }
 
+    /// Inserts or replaces `key` and reports how many pages were read while
+    /// locating it. The count follows the same root-to-key walk as `get`: the
+    /// root page counts as 1, a missing key in a single-leaf tree returns 1,
+    /// and an empty tree created by `create` returns 0. The count is diagnostic
+    /// evidence of lookup reads, not a latency or durability claim.
+    pub fn put_with_page_count(
+        &mut self, key: Vec<u8>, value: Vec<u8>,
+    ) -> Result<(Option<Vec<u8>>, usize)> {
+        self.ensure_healthy()?;
+        if self.committed_len == 0 {
+            self.batch(&[Mutation::Put(key, value)])?;
+            return Ok((None, 0));
+        }
+        let mut id = self.publisher.root().expect("published root").root_id;
+        let mut pages = 0usize;
+        let old = loop {
+            let page = self.read_page(id)?;
+            pages += 1;
+            match page.entries.binary_search_by(|(k, _)| k.as_slice().cmp(key.as_slice())) {
+                Ok(i) => break Some(page.entries[i].1.clone()),
+                Err(_) if page.children.is_empty() => break None,
+                Err(i) => id = page.children[i],
+            }
+        };
+        self.batch(&[Mutation::Put(key, value)])?;
+        Ok((old, pages))
+    }
+
     /// Deletes `key` and reports how many pages were read while locating it.
     /// The count follows the same root-to-key walk as `get`: the root page
     /// counts as 1, a missing key in a single-leaf tree returns 1, and an
