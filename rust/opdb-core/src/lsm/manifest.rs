@@ -23,10 +23,16 @@ pub struct ManifestEntry {
 }
 
 fn encode(entries: &[ManifestEntry]) -> Result<Vec<u8>> {
-    let mut out = Vec::new();
+    let count = u32::try_from(entries.len()).map_err(|_| invalid("too many tables"))?;
+    // Conservative reservation: header, count placeholder, per-entry fixed
+    // fields plus the maximum name length, and the trailing CRC. Avoids a
+    // sizing pre-walk over the entries; the Vec grows only if a name is
+    // longer than MAX_NAME (which is rejected below anyway).
+    let mut out = Vec::with_capacity(16 + entries.len().saturating_mul(4 + MAX_NAME + 12) + 4);
     out.extend_from_slice(MAGIC);
     out.extend_from_slice(&VERSION.to_le_bytes());
-    out.extend_from_slice(&u32::try_from(entries.len()).map_err(|_| invalid("too many tables"))?.to_le_bytes());
+    let count_at = out.len();
+    out.extend_from_slice(&0u32.to_le_bytes());
     for e in entries {
         if e.name.is_empty() || e.name.len() > MAX_NAME || e.name.contains(['/', '\\', '\0']) {
             return Err(invalid("invalid table name"));
@@ -36,6 +42,7 @@ fn encode(entries: &[ManifestEntry]) -> Result<Vec<u8>> {
         out.extend_from_slice(&e.level.to_le_bytes());
         out.extend_from_slice(&e.seq.to_le_bytes());
     }
+    out[count_at..count_at + 4].copy_from_slice(&count.to_le_bytes());
     let crc = crc32(&out);
     out.extend_from_slice(&crc.to_le_bytes());
     Ok(out)
