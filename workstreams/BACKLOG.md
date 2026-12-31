@@ -189,3 +189,4 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-189 M6 LSM WAL repair: falsifiable hypothesis on full-file rescan cost](TASK-189-lsm-wal-repair-tail-scan-hypothesis.md) | M6 | READY | |
 | [TASK-190 M6 LSM WAL repair: truncate the torn tail in place instead of rewriting the whole segment](TASK-190-lsm-wal-repair-truncate-in-place.md) | M6 | READY | |
 | [TASK-191 M6 Pinned B-tree root: full entries scan with page-count accounting](TASK-191-btree-manifest-pinned-root-entries.md) | M6 | READY | |
+| [TASK-192 M6 LSM manifest encode: single pass over entries instead of a sizing pre-walk](TASK-192-lsm-manifest-encode-size-prewalk.md) | M6 | READY | |
