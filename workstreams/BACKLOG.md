@@ -184,4 +184,4 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-184 M6 B-tree publish: falsifiable hypothesis on per-page re-encode cost in publish](TASK-184-btree-manifest-publish-page-encode-hypothesis.md) | M6 | DONE | #436 |
 | [TASK-185 M6 Persistent B-tree get: report pages read per point lookup](TASK-185-btree-persistent-get-page-count.md) | M6 | READY | |
 | [TASK-186 M6 Persistent B-tree delete: report pages read per delete](TASK-186-btree-persistent-delete-page-count.md) | M6 | DONE | #439 |
-| [TASK-187 M6 Persistent B-tree batch: report pages read per batch](TASK-187-btree-persistent-batch-page-count.md) | M6 | IN_PROGRESS | |
+| [TASK-187 M6 Persistent B-tree batch: report pages read per batch](TASK-187-btree-persistent-batch-page-count.md) | M6 | DONE | #441 |
