@@ -219,12 +219,35 @@ impl PersistentBTree {
         Ok(old)
     }
 
-    pub fn delete(&mut self, key: &[u8]) -> Result<Option<Vec<u8>>> {
-        let old = self.get(key)?;
+    /// Deletes `key` and reports how many pages were read while locating it.
+    /// The count follows the same root-to-key walk as `get`: the root page
+    /// counts as 1, a missing key in a single-leaf tree returns 1, and an
+    /// empty tree created by `create` returns 0. The count is diagnostic
+    /// evidence of lookup reads, not a latency or durability claim.
+    pub fn delete_with_page_count(&mut self, key: &[u8]) -> Result<(Option<Vec<u8>>, usize)> {
+        self.ensure_healthy()?;
+        if self.committed_len == 0 {
+            return Ok((None, 0));
+        }
+        let mut id = self.publisher.root().expect("published root").root_id;
+        let mut pages = 0usize;
+        let old = loop {
+            let page = self.read_page(id)?;
+            pages += 1;
+            match page.entries.binary_search_by(|(k, _)| k.as_slice().cmp(key)) {
+                Ok(i) => break Some(page.entries[i].1.clone()),
+                Err(_) if page.children.is_empty() => break None,
+                Err(i) => id = page.children[i],
+            }
+        };
         if old.is_some() {
             self.batch(&[Mutation::Delete(key.to_vec())])?;
         }
-        Ok(old)
+        Ok((old, pages))
+    }
+
+    pub fn delete(&mut self, key: &[u8]) -> Result<Option<Vec<u8>>> {
+        self.delete_with_page_count(key).map(|(old, _)| old)
     }
 
     fn mutation_key(mutation: &Mutation) -> &[u8] {
