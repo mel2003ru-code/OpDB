@@ -2,6 +2,7 @@
 //! batch through public APIs only, matching batch semantics and state.
 
 use opdb_core::btree_persistent::{Mutation, PersistentBTree, PersistentError};
+use opdb_core::btree_manifest::CommitBoundary;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -265,5 +266,91 @@ fn batch_with_page_count_and_batch_produce_identical_state_and_generation() {
         reopened_counted.entries().expect("reopened counted entries"),
         oracle_entries(&oracle),
         "reopen matches oracle"
+    );
+}
+
+#[test]
+fn batch_with_page_count_reports_poisoned_like_batch() {
+    // A storage failure during commit poisons the store. The public
+    // batch_with_hook entry point injects that failure without private fields.
+    let dir_count = TempDir::new("poison_count");
+    let dir_batch = TempDir::new("poison_batch");
+    let mut counted = build_tree(&dir_count, 40);
+    let mut plain = build_tree(&dir_batch, 40);
+
+    let mut oracle = BTreeMap::new();
+    for index in 0..40 {
+        oracle.insert(key(index), value(index));
+    }
+
+    let injected = [Mutation::Put(key(8), b"poisoned".to_vec())];
+    let counted_commit = counted
+        .batch_with_hook(&injected, |_boundary: CommitBoundary| {
+            Err(std::io::Error::other("injected failure"))
+        })
+        .expect_err("injected commit failure must fail");
+    let plain_commit = plain
+        .batch_with_hook(&injected, |_boundary: CommitBoundary| {
+            Err(std::io::Error::other("injected failure"))
+        })
+        .expect_err("injected commit failure must fail");
+    assert!(
+        matches!(counted_commit, PersistentError::Storage(_)),
+        "injected commit failure reports a storage error"
+    );
+    assert_eq!(
+        std::mem::discriminant(&counted_commit),
+        std::mem::discriminant(&plain_commit),
+        "both trees fail the injected commit the same way"
+    );
+
+    // After poisoning, the new entry point must report Poisoned exactly like
+    // batch, and must not read pages or change committed state.
+    let counted_after = counted
+        .batch_with_page_count(&[Mutation::Put(key(1), b"after".to_vec())])
+        .expect_err("poisoned store rejects batch_with_page_count");
+    let plain_after = plain
+        .batch(&[Mutation::Put(key(1), b"after".to_vec())])
+        .expect_err("poisoned store rejects batch");
+    assert!(
+        matches!(counted_after, PersistentError::Poisoned),
+        "batch_with_page_count reports Poisoned on a poisoned store"
+    );
+    assert!(
+        matches!(plain_after, PersistentError::Poisoned),
+        "batch reports Poisoned on a poisoned store"
+    );
+    assert_eq!(
+        std::mem::discriminant(&counted_after),
+        std::mem::discriminant(&plain_after),
+        "batch_with_page_count and batch report the same poisoned error kind"
+    );
+
+    // An empty batch is also rejected once poisoned, matching batch.
+    let counted_empty = counted
+        .batch_with_page_count(&[])
+        .expect_err("poisoned store rejects empty batch_with_page_count");
+    let plain_empty = plain
+        .batch(&[])
+        .expect_err("poisoned store rejects empty batch");
+    assert!(matches!(counted_empty, PersistentError::Poisoned));
+    assert!(matches!(plain_empty, PersistentError::Poisoned));
+
+    // The failed commit published nothing: reopen shows the pre-failure state.
+    drop(counted);
+    drop(plain);
+    let mut reopened_counted = PersistentBTree::open(dir_count.page_path(), dir_count.manifest_path())
+        .expect("reopen counted tree after poisoning");
+    let mut reopened_plain = PersistentBTree::open(dir_batch.page_path(), dir_batch.manifest_path())
+        .expect("reopen plain tree after poisoning");
+    assert_eq!(
+        reopened_counted.entries().expect("reopened counted entries"),
+        oracle_entries(&oracle),
+        "poisoned counted tree keeps pre-failure committed state"
+    );
+    assert_eq!(
+        reopened_plain.entries().expect("reopened plain entries"),
+        oracle_entries(&oracle),
+        "poisoned plain tree keeps pre-failure committed state"
     );
 }
