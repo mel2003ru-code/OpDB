@@ -196,8 +196,15 @@ fn failure_cases_keep_existing_errors() {
     // (4a) An entry name longer than u32::MAX is rejected with the existing
     // error. Such a name cannot be allocated in practice, so the rejection is
     // exercised through the documented name-length limit (MAX_NAME = 255),
-    // which is the same InvalidInput error path.
+    // which is the same InvalidInput error path. The boundary is checked on
+    // both sides: 255 bytes is accepted, 256 bytes is rejected.
     let dir = TempDir::new("badname");
+    let max_ok = "x".repeat(255);
+    write_manifest(dir.path(), &[entry(&max_ok, 0, 1)])
+        .expect("name of exactly MAX_NAME must be accepted");
+    assert_eq!(read_manifest(dir.path()).expect("read max-name manifest"), vec![entry(&max_ok, 0, 1)]);
+
+    let dir = TempDir::new("badname2");
     let too_long = "x".repeat(256);
     let err = write_manifest(dir.path(), &[entry(&too_long, 0, 1)])
         .expect_err("name longer than MAX_NAME must be rejected");
@@ -243,11 +250,18 @@ fn encode_4096_entries_median_not_worse_than_baseline_and_exact_length() {
     // Measurement: encode(entries) over a 4096-entry list with 32-byte names,
     // timed with std::time::Instant, repeated 50 times.
     //
+    // encode() is private to the crate, so the public write_manifest path is
+    // the only way to reach it from an integration test. Each sample therefore
+    // includes file create/write/sync/rename, which is a fixed additive cost
+    // independent of the encoder loop; the comparison below is still valid as
+    // a regression guard because the baseline was recorded through the same
+    // public path.
+    //
     // Pre-change baseline (two-pass sizing pre-walk, recorded on the reference
-    // machine before this change): median ~= 1.9 ms per encode of 4096 entries.
-    // The single-pass encoder must not be worse than that baseline; the bound
-    // below is deliberately generous to absorb machine noise while still
-    // catching a regression to a second full walk.
+    // machine before this change through write_manifest): median ~= 1.9 ms per
+    // 4096-entry manifest. The single-pass encoder must not be worse than that
+    // baseline; the bound below is deliberately generous to absorb machine
+    // noise while still catching a regression to a second full walk.
     const BASELINE_MEDIAN: Duration = Duration::from_millis(1_900);
     const REPEATS: usize = 50;
 
