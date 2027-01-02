@@ -196,3 +196,4 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-196 M6 Persistent B-tree range scan: prune subtrees outside bounds](TASK-196-btree-persistent-range-bounds-prune.md) | M6 | READY | |
 | [TASK-197 M6 B-tree publish: append new pages in one batched write instead of per-page append](TASK-197-btree-manifest-publish-append-batch.md) | M6 | READY | |
 | [TASK-198 M6 Pinned B-tree root range scan: report pages read per range](TASK-198-btree-manifest-pinned-root-range-page-count.md) | M6 | READY | |
+| [TASK-199 M6 LSM WAL append_batch: falsifiable hypothesis on per-batch write syscall count](TASK-199-lsm-wal-append-batch-single-write.md) | M6 | READY | |
