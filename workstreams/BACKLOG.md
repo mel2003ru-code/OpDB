@@ -194,3 +194,4 @@ Agents take the first `READY` row. Statuses: `READY`, `IN_PROGRESS`,
 | [TASK-194 M6 LSM manifest read: falsifiable hypothesis on per-entry allocation and bounds-check cost](TASK-194-lsm-manifest-read-alloc-hypothesis.md) | M6 | READY | |
 | [TASK-195 M6 LSM compaction merge: skip exhausted cursors instead of re-peeking every stream](TASK-195-lsm-compaction-skip-empty-cursors.md) | M6 | READY | |
 | [TASK-196 M6 Persistent B-tree range scan: prune subtrees outside bounds](TASK-196-btree-persistent-range-bounds-prune.md) | M6 | READY | |
+| [TASK-197 M6 B-tree publish: append new pages in one batched write instead of per-page append](TASK-197-btree-manifest-publish-append-batch.md) | M6 | READY | |
